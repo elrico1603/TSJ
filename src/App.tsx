@@ -35,6 +35,7 @@ import { PhotoAvatar, ClockingTerminal } from './components/ClockingTerminal';
 import { OrderManagement } from './components/OrderManagement';
 import { WorkAnalytics } from './components/WorkAnalytics';
 import { EnrollmentModal } from './components/EnrollmentModal';
+import { EmployeeFaceRegistration, FACE_INTEGRATION_PREVIEW, loadLocalFaceTestEmployee } from './components/EmployeeFaceRegistration';
 import { SettingsModal } from './components/SettingsModal';
 import { EmployeeDetailsModal } from './components/EmployeeDetailsModal';
 import { ReportPrintTemplate } from './components/ReportPrintTemplate';
@@ -475,6 +476,7 @@ export default function App() {
 
   // Enrollment configuration controls
   const [showEnrollModal, setShowEnrollModal] = useState(false);
+  const [faceRegistrationEmployee, setFaceRegistrationEmployee] = useState<Employee | null>(null);
   const [isEditing, setIsEditing] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [isCapturing, setIsCapturing] = useState(false);
@@ -3906,7 +3908,28 @@ TS Joinery Kanban System`
           canvasRef={canvasRef}
           streamRef={streamRef}
           handleEnrollSubmit={handleEnrollSubmit}
+          onOpenFaceRegistration={FACE_INTEGRATION_PREVIEW && isEditing && editingId && currentUser && !isLocked && permissionService.hasPermission(currentUser, 'Employer Registration', 'Edit') ? () => {
+            const employee = employees.find(item => item.id === editingId && !item.isArchived && item.status !== 'Archived');
+            if (employee) setFaceRegistrationEmployee(employee);
+          } : undefined}
           setShowEnrollModal={setShowEnrollModal}
+        />
+      )}
+
+      {FACE_INTEGRATION_PREVIEW && !faceRegistrationEmployee && !isLocked && currentUser && (
+        <button type="button" className="fixed bottom-4 right-4 z-[1900] rounded-xl bg-amber-500 p-3 font-bold text-black"
+          onClick={() => { void loadLocalFaceTestEmployee().then(setFaceRegistrationEmployee)
+            .catch(error => alert(error instanceof Error ? error.message : 'Local face test unavailable.')); }}>
+          Local Webcam Test
+        </button>
+      )}
+
+      {FACE_INTEGRATION_PREVIEW && faceRegistrationEmployee && !isLocked && currentUser && (
+        <EmployeeFaceRegistration
+          key={faceRegistrationEmployee.id}
+          employee={faceRegistrationEmployee}
+          mode="manage"
+          onClose={() => setFaceRegistrationEmployee(null)}
         />
       )}
 

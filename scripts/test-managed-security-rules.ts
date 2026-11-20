@@ -1,16 +1,17 @@
+import { testProjectId, isolatedAuth } from './emulator-test-project';
 import assert from 'node:assert/strict';
 import { initializeApp, deleteApp } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
 import { getFirestore } from 'firebase-admin/firestore';
 import { initializeApp as initClient, deleteApp as deleteClient } from 'firebase/app';
-import { getAuth as clientAuth, connectAuthEmulator, signInWithEmailAndPassword, signInAnonymously } from 'firebase/auth';
+import { getAuth as clientAuth, connectAuthEmulator, signInWithEmailAndPassword, signInAnonymously, deleteUser as deleteClientUser } from 'firebase/auth';
 import { getFirestore as clientDb, connectFirestoreEmulator, doc, getDocFromServer, setDoc, collection, getDocsFromServer, terminate } from 'firebase/firestore';
 
-const projectId='demo-tsj-user-admin';
+const projectId=testProjectId;
 if(process.env.FIRESTORE_EMULATOR_HOST !== '127.0.0.1:8085' ||
    process.env.FIREBASE_AUTH_EMULATOR_HOST !== '127.0.0.1:9099') throw new Error('Only isolated emulators permitted.');
 const admin=initializeApp({projectId},'rules-admin');
-const db=getFirestore(admin), auth=getAuth(admin);
+const db=getFirestore(admin), auth=await isolatedAuth('timbersmith-staging');
 const profiles='artifacts/timbersmith-terminal-v1/private/users/active';
 const policies='artifacts/timbersmith-terminal-v1/private/config/notifications_policies';
 const clients: ReturnType<typeof initClient>[]=[];
@@ -18,6 +19,7 @@ async function session(email?:string) {
   const app=initClient({projectId,apiKey:'demo-key',authDomain:projectId+'.firebaseapp.com'},'rules-client-'+clients.length);
   clients.push(app);
   const a=clientAuth(app);
+  if(email)a.tenantId=(auth as unknown as {tenantId:string}).tenantId;
   connectAuthEmulator(a,'http://127.0.0.1:9099',{disableWarnings:true});
   const d=clientDb(app);
   connectFirestoreEmulator(d,'127.0.0.1',8085);
@@ -97,6 +99,10 @@ async function main() {
   console.log(n+'/16 SECURITY RULES TESTS PASSED');
 }
 main().catch(e=>{console.error(e);process.exitCode=1;}).finally(async()=>{
-  for(const c of clients){await terminate(clientDb(c));await deleteClient(c);}
+  for(const c of clients){
+    const user=clientAuth(c).currentUser;
+    if(user?.isAnonymous)await deleteClientUser(user);
+    await terminate(clientDb(c));await deleteClient(c);
+  }
   await deleteApp(admin);
 });

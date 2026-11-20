@@ -1,3 +1,4 @@
+import { testProjectId } from './emulator-test-project';
 import assert from 'node:assert/strict';
 import { initializeApp,deleteApp } from 'firebase-admin/app';
 import { getFirestore } from 'firebase-admin/firestore';
@@ -5,7 +6,7 @@ import { initializeBranchAssignments,moveEmployeeBranch,previewBranchAssignments
 import { EMPLOYEES_PATH,ASSIGNMENTS_PATH,readBranchEmployees,type ClockingActor } from '../server/managedClockingRouter';
 if(process.env.FIRESTORE_EMULATOR_HOST!=='127.0.0.1:8085')
   throw Error('Isolated Firestore emulator required.');
-const app=initializeApp({projectId:'demo-tsj-user-admin'},'branch-transfer-test'),db=getFirestore(app);
+const app=initializeApp({projectId:testProjectId},'branch-transfer-test'),db=getFirestore(app);
 const employee1=db.collection(EMPLOYEES_PATH).doc('transfer-worker-a');
 const employee2=db.collection(EMPLOYEES_PATH).doc('transfer-worker-b');
 const branchPaths=['branches','artifacts/timbersmith-terminal-v1/public/branches/items'];

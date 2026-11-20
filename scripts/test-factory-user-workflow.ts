@@ -1,3 +1,4 @@
+import { testProjectId } from './emulator-test-project';
 import assert from 'node:assert/strict';
 import { initializeApp, deleteApp } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
@@ -8,7 +9,7 @@ import { ManagedUserLifecycle } from '../server/managedUserLifecycle';
 if (process.env.FIRESTORE_EMULATOR_HOST !== '127.0.0.1:8085' ||
     process.env.FIREBASE_AUTH_EMULATOR_HOST !== '127.0.0.1:9099')
   throw new Error('Only isolated demo Firebase emulators are permitted');
-const app=initializeApp({projectId:'demo-tsj-user-admin'},'factory-workflow-test');
+const app=initializeApp({projectId:testProjectId},'factory-workflow-test');
 const db=getFirestore(app), auth=getAuth(app);
 const service=new ManagedUserService(db,auth), lifecycle=new ManagedUserLifecycle(db,auth);
 const users=db.collection('artifacts/timbersmith-terminal-v1/private/users/active');

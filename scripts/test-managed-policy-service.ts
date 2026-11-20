@@ -1,3 +1,4 @@
+import { testProjectId, isolatedAuth } from './emulator-test-project';
 import assert from 'node:assert/strict';
 import { initializeApp, deleteApp } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
@@ -13,8 +14,8 @@ import { USER_PROFILES_COLLECTION } from '../server/firebaseIdentityService';
 if (process.env.FIRESTORE_EMULATOR_HOST!=='127.0.0.1:8085' ||
     process.env.FIREBASE_AUTH_EMULATOR_HOST!=='127.0.0.1:9099')
   throw new Error('Only demo emulators are allowed.');
-const app=initializeApp({projectId:'demo-tsj-user-admin'},'extra-managed-tests');
-const db=getFirestore(app),auth=getAuth(app);
+const app=initializeApp({projectId:testProjectId},'extra-managed-tests');
+const db=getFirestore(app),auth=await isolatedAuth('demo-tsj-user-admin');
 const email='stable-id-fixture@example.test',id='legacy-stable-id-fixture';
 const policyPath='artifacts/timbersmith-terminal-v1/private/config/notifications_policies';
 const auditActor='fixture-admin';

@@ -13,6 +13,7 @@ import { sessionStore } from './server/sessionStore';
 import { createNotificationDeliveryRouter, notificationDeliveryEnabled } from './server/notificationDelivery';
 import { createManagedUserRouter, managedUserApiEnabled } from './server/managedUserRouter';
 import { createClockingRouter, clockingApiEnabled } from './server/managedClockingRouter';
+import { createFaceProfileRouter, faceProfileApiEnabled } from './server/faceProfiles/router';
 import { StorageUploadRequest } from './src/types/storage';
 import { ChatGenerateRequest } from './src/types/chat';
 
@@ -82,7 +83,8 @@ async function startServer() {
   // ==========================================
 
   if (localOnly) app.use('/api', (req,res,next) => {
-    if (req.path === '/health' || req.path.startsWith('/managed-users/')) return next();
+    if (req.path === '/health' || req.path.startsWith('/managed-users/') ||
+        (faceProfileApiEnabled() && req.path.startsWith('/face-profiles/'))) return next();
     return res.status(403).json({error:'Local PC test: production integrations are disabled.'});
   });
   // Protected delivery is off until verified identity and database rules are in place.
@@ -91,6 +93,7 @@ async function startServer() {
   if (managedUserApiEnabled()) app.use('/api/managed-users', createManagedUserRouter());
   // Strictly opt-in managed Clocking API; the existing production client is unchanged.
   if (clockingApiEnabled()) app.use('/api/clocking', createClockingRouter());
+  if (localOnly && faceProfileApiEnabled()) app.use('/api/face-profiles', createFaceProfileRouter());
 
   // 1. Backend Health & Service Status
   app.get('/api/health', (req, res) => {
@@ -394,7 +397,7 @@ async function startServer() {
   // ==========================================
   if (process.env.NODE_ENV !== 'production') {
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: { middlewareMode: true, ...(localOnly && faceProfileApiEnabled() ? {hmr:false} : {}) },
       appType: 'spa'
     });
     app.use(vite.middlewares);

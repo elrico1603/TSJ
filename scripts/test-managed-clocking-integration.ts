@@ -1,10 +1,11 @@
+import { testProjectId } from './emulator-test-project';
 import assert from 'node:assert/strict';
 import { initializeApp,deleteApp } from 'firebase-admin/app';
 import { getFirestore } from 'firebase-admin/firestore';
 import { commitClockingEvent,readBranchEmployees,EMPLOYEES_PATH,ASSIGNMENTS_PATH,type ClockingActor } from '../server/managedClockingRouter';
 
 if(process.env.FIRESTORE_EMULATOR_HOST!=='127.0.0.1:8085')throw Error('Isolated emulator required');
-const app=initializeApp({projectId:'demo-tsj-user-admin'},'clocking-integration-test');
+const app=initializeApp({projectId:testProjectId},'clocking-integration-test');
 const db=getFirestore(app);
 const actor:ClockingActor={profileId:'clocking-test-user',email:'clocking@example.test',
   branchId:'BR-001',canView:true,canProcess:true};

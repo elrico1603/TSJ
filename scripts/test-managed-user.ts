@@ -1,3 +1,4 @@
+import { testProjectId, isolatedAuth } from './emulator-test-project';
 import assert from 'node:assert/strict';
 import { initializeApp, deleteApp } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
@@ -12,8 +13,8 @@ if (process.env.FIRESTORE_EMULATOR_HOST !== '127.0.0.1:8085' ||
   throw new Error('STOP: both local emulators are required.');
 }
 
-const app = initializeApp({ projectId: 'demo-tsj-user-admin' }, 'managed-user-test');
-const db = getFirestore(app), auth = getAuth(app);
+const app = initializeApp({ projectId: testProjectId }, 'managed-user-test');
+const db = getFirestore(app), auth = await isolatedAuth('demo-tsj-user-admin');
 const service = new ManagedUserService(db, auth);
 const policies = db.collection('artifacts/timbersmith-terminal-v1/private/config/notifications_policies');
 
