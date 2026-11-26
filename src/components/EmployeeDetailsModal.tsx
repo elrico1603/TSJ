@@ -1,9 +1,12 @@
+import { getDailyCombinedRecords, formatPayrollTime, payrollCsv, payrollReviewStatus } from '../utils/payroll';
 import React, { useState } from 'react';
 import { Icon } from './Icon';
 import { Employee, getLocalDateString } from '../types';
 
 interface EmployeeDetailsModalProps {
   detailsEmp: Employee;
+  startDate: string;
+  endDate: string;
   setDetailsEmp: (emp: Employee | null) => void;
   markAdvancePaid: (emp: Employee, advanceId: string) => void;
   setShowEmpDetailsModal: (b: boolean) => void;
@@ -21,6 +24,8 @@ interface EmployeeDetailsModalProps {
 
 export const EmployeeDetailsModal: React.FC<EmployeeDetailsModalProps> = ({
   detailsEmp,
+  startDate,
+  endDate,
   setDetailsEmp,
   markAdvancePaid,
   setShowEmpDetailsModal,
@@ -28,6 +33,15 @@ export const EmployeeDetailsModal: React.FC<EmployeeDetailsModalProps> = ({
   onDeleteShift,
   isSupervisor = false
 }) => {
+  const payroll = getDailyCombinedRecords(detailsEmp, startDate, endDate);
+  const exportCsv = () => {
+    const url = URL.createObjectURL(new Blob(['\uFEFF' + payrollCsv(detailsEmp, startDate, endDate)], { type: 'text/csv;charset=utf-8' }));
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'payroll-' + detailsEmp.id + '-' + startDate + '-' + endDate + '.csv';
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
   // Manual Overwrite States
   const [showAddForm, setShowAddForm] = useState(false);
   const [overrideMode, setOverrideMode] = useState<'range' | 'direct'>('range');
@@ -128,6 +142,19 @@ export const EmployeeDetailsModal: React.FC<EmployeeDetailsModalProps> = ({
         {/* Content Body */}
         <div className="flex-1 overflow-y-auto p-12 custom-scrollbar space-y-12 font-sans">
           
+          <section className="space-y-4" aria-label="Payroll summary">
+            <h3 className="text-lg font-black text-emerald-400 uppercase">Net Payable Hours</h3>
+            <p className="text-xs text-gray-400">{startDate} to {endDate} · Same daily calculation as Labor Summary. Active shifts are provisional.</p>
+            <p className="text-3xl font-black text-emerald-400">{formatPayrollTime(payroll.totalRangePaid)}</p>
+            <p className="text-sm text-gray-300">{payroll.totalRangePaid.toFixed(2)} decimal hours</p>
+            <p className="text-sm text-gray-400">Gross: {formatPayrollTime(payroll.totalRangeClocked)} · Applicable breaks: {formatPayrollTime(payroll.totalRangeClocked - payroll.totalRangePaid)}</p>
+            <button onClick={exportCsv} className="px-4 py-2 rounded bg-white/10 text-white">Export Payroll CSV</button>
+            {payroll.sortedDays.map(day => <div key={day.date} className="border-b border-white/10 py-3">
+              <p className="text-white">{day.date} · {day.clockIn} to {day.clockOut} · {payrollReviewStatus(day.clockOut)}</p>
+              <p className="text-lg font-bold text-emerald-400">Net payable: {formatPayrollTime(day.paidHours)}</p>
+              <p className="text-xs text-gray-400">{day.paidHours.toFixed(2)} decimal hours · Gross: {formatPayrollTime(day.clockedHours)} · Applicable breaks: {formatPayrollTime(day.clockedHours - day.paidHours)}</p>
+            </div>)}
+          </section>
           {/* Section: Shift Clocking Records (Manual Override Hub) */}
           <div>
             <div className="flex justify-between items-center mb-6">
@@ -319,8 +346,8 @@ export const EmployeeDetailsModal: React.FC<EmployeeDetailsModalProps> = ({
 
                       <div className="flex items-center gap-4">
                         <div className="text-right">
-                          <p className="text-lg font-black text-blue-400 font-mono">{shift.hours.toFixed(2)} hrs</p>
-                          <p className="text-[9px] text-gray-500 uppercase tracking-widest font-black">Decimal Hours</p>
+                          <p className="text-lg font-black text-blue-400 font-mono">{formatPayrollTime(shift.hours)}</p>
+                          <p className="text-[9px] text-gray-500 uppercase tracking-widest font-black">Gross · {shift.hours.toFixed(2)} decimal hours</p>
                         </div>
                         
                         {isSupervisor && onDeleteShift && (

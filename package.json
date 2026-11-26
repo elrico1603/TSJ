@@ -25,7 +25,8 @@
     "test:integration": "node scripts/test-integration.mjs",
     "local:face": "node scripts/start-local-pc-test.mjs --face",
     "local:test": "node scripts/start-local-pc-test.mjs",
-    "local:seed": "node --import tsx scripts/seed-local-pc-test.ts"
+    "local:seed": "node --import tsx scripts/seed-local-pc-test.ts",
+    "test:payroll": "node --import tsx scripts/test-payroll-display.tsx"
   },
   "dependencies": {
     "@google-cloud/storage": "^8.0.0",
