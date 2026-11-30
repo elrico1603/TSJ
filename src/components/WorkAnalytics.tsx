@@ -179,7 +179,7 @@ export const WorkAnalytics: React.FC<WorkAnalyticsProps> = ({
       {/* Artisans List Grid */}
       <div className="bg-[#151515]/90 border border-white/5 rounded-[2.5rem] overflow-hidden shadow-2xl">
         {filteredWorkers.sort((a, b) => a.name.localeCompare(b.name)).map(emp => {
-          const { totalRangePaid } = getDailyCombinedRecords(emp, startDate, endDate);
+          const { totalRangePaid, totalRangeClocked } = getDailyCombinedRecords(emp, startDate, endDate);
           const activeWarningsCount = (emp.warnings || []).filter(w => w.status === 'Active').length;
           const ppeIssuancesCount = (emp.ppeIssuances || []).length;
           const latestPPE = (emp.ppeIssuances || [])[0];
@@ -233,7 +233,8 @@ export const WorkAnalytics: React.FC<WorkAnalyticsProps> = ({
                 {/* Total Paid Labor Hours */}
                 <div className="text-left xl:text-right pr-2">
                   <p className="text-2xl font-mono font-black text-emerald-400 leading-none">{formatTime(totalRangePaid)}</p>
-                  <p className="text-[10px] text-gray-500 font-bold uppercase mt-1">Paid Labor Hours</p>
+                  <p className="text-[10px] text-gray-500 font-bold uppercase mt-1">Net Payable Hours</p>
+                  <p className="text-xs text-gray-400">{totalRangePaid.toFixed(2)} decimal hours · Gross: {formatTime(totalRangeClocked)} · Applicable breaks: {formatTime(totalRangeClocked - totalRangePaid)}</p>
                 </div>
 
                 {/* Modular Action Buttons Grid */}
