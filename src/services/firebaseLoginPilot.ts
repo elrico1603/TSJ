@@ -1,7 +1,7 @@
 import firebase from 'firebase/compat/app';
 import 'firebase/compat/auth';
 
-import { auth, db, APP_ID_PATH } from '../firebase';
+import { auth, db, APP_ID_PATH, MANAGED_FIREBASE_ENABLED } from '../firebase';
 import type { AppUser } from '../auth';
 import type { UserPermissionOverride } from '../types';
 import { permissionService } from './permissionService';
@@ -12,7 +12,7 @@ const env = (
   }
 ).env || {};
 
-const MANAGED_LOGIN = env.VITE_TSJ_MANAGED_USER_UI === 'true';
+const MANAGED_LOGIN = MANAGED_FIREBASE_ENABLED;
 export const FIREBASE_LOGIN_PILOT = MANAGED_LOGIN || env.VITE_FIREBASE_LOGIN_PILOT === 'true';
 
 const PILOT_ACCOUNTS: Record<

@@ -31,15 +31,9 @@ jobs:
           java-version: '21'
       - run: npm ci --no-audit --no-fund
       - run: npm run lint
-      - run: npx --no-install tsx scripts/test-firebase-identity.ts
-      - run: npx --no-install tsx scripts/test-production-migration-guard.ts
-      - run: npx --no-install tsx scripts/test-clocking-history-integrity.ts
-      - run: npx --no-install tsx scripts/test-clocking-mutation-guard.ts
-      - run: npx --no-install tsx scripts/test-clocking-branch-manifest.ts
+      - run: npm run test:payroll
+      - run: npm run test:clocking
       - name: Run isolated Firebase integration tests
-        run: npx --yes firebase-tools emulators:exec --config tests/managed-users/firebase.json --project demo-tsj-user-admin --only auth,firestore 'npx --no-install tsx scripts/test-managed-user.ts && npx --no-install tsx scripts/test-managed-security-rules.ts && npx --no-install tsx scripts/test-managed-policy-service.ts && npx --no-install tsx scripts/test-factory-user-workflow.ts && npx --no-install tsx scripts/test-managed-clocking-integration.ts && npx --no-install tsx scripts/test-clocking-branch-transfer.ts'
-      - name: Build both managed login and user interface
+        run: npx --yes firebase-tools emulators:exec --config tests/managed-users/firebase.json --project timbersmith-staging --only auth,firestore 'npm run test:integration'
+      - name: Build with production defaults
         run: npm run build
-        env:
-          VITE_FIREBASE_LOGIN_PILOT: 'true'
-          VITE_TSJ_MANAGED_USER_UI: 'true'

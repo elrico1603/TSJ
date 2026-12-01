@@ -26,7 +26,8 @@
     "local:face": "node scripts/start-local-pc-test.mjs --face",
     "local:test": "node scripts/start-local-pc-test.mjs",
     "local:seed": "node --import tsx scripts/seed-local-pc-test.ts",
-    "test:payroll": "node --import tsx scripts/test-payroll-display.tsx"
+    "test:payroll": "node --import tsx scripts/test-payroll-display.tsx",
+    "test:clocking": "tsx scripts/test-clock-event-reducer.ts && tsx scripts/test-clock-sync.ts && tsx scripts/test-clock-server-validation.ts && tsx scripts/test-clock-server-processor.ts && tsx scripts/test-clock-kiosk-identity.ts && tsx scripts/test-clock-api-transport.ts && tsx scripts/test-clock-kiosk-enrollment.ts && tsx scripts/test-clock-kiosk-server-status.ts && tsx scripts/test-clock-kiosk-revocation.ts && tsx scripts/test-clock-journal-isolation.ts"
   },
   "dependencies": {
     "@google-cloud/storage": "^8.0.0",

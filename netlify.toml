@@ -2,6 +2,12 @@
   command = "npm run build"
   publish = "dist"
 
+[context.deploy-preview.environment]
+  VITE_TSJ_ISOLATED_STAGING = "true"
+
+[context.branch-deploy.environment]
+  VITE_TSJ_ISOLATED_STAGING = "true"
+
 [[redirects]]
   from = "/*"
   to = "/index.html"

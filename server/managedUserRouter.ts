@@ -1,6 +1,6 @@
 import express from 'express';
 import { getAuth } from 'firebase-admin/auth';
-import { getFirebaseAdminApp, getServerFirestore } from './firebaseAdmin';
+import { getFirebaseAdminApp, getServerFirestore, isolatedFirebase } from './firebaseAdmin';
 import { firebaseIdentityService } from './firebaseIdentityService';
 import { ManagedUserService, MANAGED_ADMIN_BASE_MODULES, MANAGED_PERMISSION_ACTIONS } from './managedUserService';
 import { ManagedUserLifecycle } from './managedUserLifecycle';
@@ -9,7 +9,8 @@ import { initializeBranchAssignments,moveEmployeeBranch,listClockingEmployeeBran
 import type { BranchId } from './clockingBranchManifest';
 
 export function managedUserApiEnabled() {
-  return process.env.TSJ_MANAGED_USER_API === 'true';
+  return process.env.TSJ_MANAGED_USER_API === 'true' &&
+    (isolatedFirebase || process.env.TSJ_MANAGED_RULES_VERIFIED === 'I_VERIFIED_MANAGED_IDENTITY_ACCESS');
 }
 
 // Full account administration requires explicit full access. Role labels and
@@ -69,7 +70,8 @@ export function createManagedUserRouter() {
   router.post('/clocking/branches/list',run(async () => ({
     success:true,...await listClockingEmployeeBranches(getServerFirestore())
   })));
-  router.post('/clocking/branches/initialize',run(async (req) => ({
+  // Initial assignment is an isolated data operation pending separate approval.
+  if (isolatedFirebase) router.post('/clocking/branches/initialize',run(async (req) => ({
     success:true,...await initializeBranchAssignments(getServerFirestore(),
       req.body?.assignments,req.res!.locals.actorProfileId)
   })));

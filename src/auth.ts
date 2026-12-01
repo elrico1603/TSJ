@@ -1,6 +1,6 @@
 import firebase from 'firebase/compat/app';
 import 'firebase/compat/auth';
-import { db, APP_ID_PATH, firebaseConfig } from './firebase';
+import { db, APP_ID_PATH, firebaseConfig, MANAGED_FIREBASE_ENABLED } from './firebase';
 import { canMutateAuthOrRBAC } from './services/previewSafety';
 import { auditLogger } from './audit';
 import { permissionService } from './services/permissionService';
@@ -81,8 +81,7 @@ export const DEFAULT_ACCOUNTS: AppUser[] = [
 const STORAGE_SESSION_KEY = 'ts_hub_active_session_v1';
 const STORAGE_CACHED_USERS_KEY = 'ts_hub_cached_users_v1';
 
-const managedEnv = (import.meta as unknown as {env?: Record<string,string>}).env || {};
-export const MANAGED_AUTH = managedEnv.VITE_TSJ_MANAGED_USER_UI === 'true';
+export const MANAGED_AUTH = MANAGED_FIREBASE_ENABLED;
 export function sanitizedManagedProfile(user: AppUser): AppUser {
   const {pin, password, passwordHash, ...safe} = user as AppUser & {password?:string;passwordHash?:string};
   return {...safe,pin:''};

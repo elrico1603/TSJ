@@ -1,4 +1,4 @@
-import { db, APP_ID_PATH } from '../firebase';
+import { db, APP_ID_PATH, MANAGED_FIREBASE_ENABLED } from '../firebase';
 import { GENERATED_PERMISSION_MODULE_GROUPS, GENERATED_MODULE_DEFINITIONS } from '../generated/modulePermissionCatalog';
 import { canMutateAuthOrRBAC } from './previewSafety';
 import {
@@ -15,8 +15,7 @@ import {
   ModuleDefinition
 } from '../types';
 
-const managedEnv = (import.meta as unknown as {env?:Record<string,string>}).env || {};
-const MANAGED_PERMISSION_MODE = managedEnv.VITE_TSJ_MANAGED_USER_UI === 'true';
+const MANAGED_PERMISSION_MODE = MANAGED_FIREBASE_ENABLED;
 
 const STORAGE_ROLES_KEY = 'tsj_roles_v1';
 const STORAGE_ROLE_PERMISSIONS_KEY = 'tsj_role_permissions_v1';
@@ -154,7 +153,7 @@ export const CENTRAL_MODULE_REGISTRY: ModuleDefinition[] = [
     supportsDevices: { phone: true, tablet: true, desktop: true, terminal: false },
     appMode: 'gemini_chat',
     icon: 'bot',
-    permissionModules: ['Gemini AI Hub']
+    permissionModules: MANAGED_PERMISSION_MODE ? ['Gemini AI Hub'] : []
   },
   {
     id: 'system_admin',

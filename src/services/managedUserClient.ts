@@ -1,7 +1,7 @@
-import { auth } from '../firebase';
+import { auth, MANAGED_FIREBASE_ENABLED } from '../firebase';
 
 const env = (import.meta as unknown as { env?: Record<string,string> }).env || {};
-export const MANAGED_USER_UI = env.VITE_TSJ_MANAGED_USER_UI === 'true';
+export const MANAGED_USER_UI = MANAGED_FIREBASE_ENABLED;
 export function managedUserUid(user: {firebaseUid?: string; id: string}): string {
   if (!user.firebaseUid) throw new Error('This account must be migrated before it can be managed.');
   return encodeURIComponent(user.firebaseUid);

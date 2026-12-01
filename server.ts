@@ -14,6 +14,11 @@ import { createNotificationDeliveryRouter, notificationDeliveryEnabled } from '.
 import { createManagedUserRouter, managedUserApiEnabled } from './server/managedUserRouter';
 import { createClockingRouter, clockingApiEnabled } from './server/managedClockingRouter';
 import { createFaceProfileRouter, faceProfileApiEnabled } from './server/faceProfiles/router';
+import { getServerFirestore } from './server/firebaseAdmin';
+import { verifyRegisteredClockKiosk, KioskAuthorizationError } from './server/clocking/clockKioskIdentity';
+import { getClockKioskRegistryFirestore } from './server/clocking/clockKioskRegistry';
+import { processVerifiedClockEvent } from './server/clocking/clockEventProcessor';
+import { ClockValidationError } from './server/clocking/clockEventValidation';
 import { StorageUploadRequest } from './src/types/storage';
 import { ChatGenerateRequest } from './src/types/chat';
 
@@ -66,7 +71,7 @@ async function startServer() {
       res.setHeader('Access-Control-Allow-Origin', origin);
       res.setHeader('Access-Control-Allow-Credentials', 'true');
       res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
-      res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+      res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Clock-Device-ID');
     }
     if (req.method === 'OPTIONS') {
       return res.sendStatus(204);
@@ -82,9 +87,13 @@ async function startServer() {
   // API ROUTES (FIRST)
   // ==========================================
 
+  const clockTestApiEnabled = localOnly && process.env.NODE_ENV !== 'production' &&
+    !process.env.K_SERVICE && !process.env.NETLIFY &&
+    process.env.TSJ_ENABLE_CLOCK_TEST_API === 'true';
   if (localOnly) app.use('/api', (req,res,next) => {
     if (req.path === '/health' || req.path.startsWith('/managed-users/') ||
-        (faceProfileApiEnabled() && req.path.startsWith('/face-profiles/'))) return next();
+        (faceProfileApiEnabled() && req.path.startsWith('/face-profiles/')) ||
+        (clockTestApiEnabled && ['/clocking/test-device-status','/clocking/test-replay'].includes(req.path))) return next();
     return res.status(403).json({error:'Local PC test: production integrations are disabled.'});
   });
   // Protected delivery is off until verified identity and database rules are in place.
@@ -94,6 +103,68 @@ async function startServer() {
   // Strictly opt-in managed Clocking API; the existing production client is unchanged.
   if (clockingApiEnabled()) app.use('/api/clocking', createClockingRouter());
   if (localOnly && faceProfileApiEnabled()) app.use('/api/face-profiles', createFaceProfileRouter());
+  // CLOSED BY DEFAULT: test-only API, never active when NODE_ENV=production.
+  // No browser user PIN or anonymous Firebase session can authorize this route.
+  if (clockTestApiEnabled) {
+    // Read-only identity probe. No PINs, employee details or access tokens
+    // are returned. Requires the SAME server-verified enrolled kiosk as replay.
+    app.get('/api/clocking/test-device-status', async (req, res) => {
+      res.setHeader('Cache-Control','no-store');
+      try {
+        const match=/^Bearer (\S+)$/.exec(req.header('Authorization') || '');
+        const deviceId=req.header('X-Clock-Device-ID') || '';
+        if (!match || !deviceId) {
+          return res.status(401).json({registered:false,error:'Kiosk credentials required.'});
+        }
+        const verified=await verifyRegisteredClockKiosk(
+          match[1],deviceId,getClockKioskRegistryFirestore()
+        );
+        return res.status(200).json({
+          registered:true,
+          deviceId:verified.deviceId,
+          namespace:verified.namespace,
+          permittedEmployeeCount:verified.permittedEmployeeIds.length
+        });
+      } catch(error) {
+        if (error instanceof KioskAuthorizationError) {
+          return res.status(403).json({registered:false,error:'Kiosk registration not approved.'});
+        }
+        return res.status(503).json({registered:false,error:'Registry unavailable.'});
+      }
+    });
+
+    app.post('/api/clocking/test-replay', async (req, res) => {
+      res.setHeader('Cache-Control', 'no-store');
+      try {
+        const bearer = req.header('Authorization') || '';
+        const match = /^Bearer (\S+)$/.exec(bearer);
+        const deviceId = req.header('X-Clock-Device-ID') || '';
+        if (!match || !deviceId) {
+          return res.status(401).json({error:'Verified kiosk token and device enrollment required.'});
+        }
+        const firestore = getServerFirestore();
+        const verified = await verifyRegisteredClockKiosk(
+          match[1], deviceId, getClockKioskRegistryFirestore()
+        );
+        const receipt = await processVerifiedClockEvent(
+          firestore, verified.namespace, req.body?.event, verified
+        );
+        return res.status(receipt.result==='rejected'?409:200).json(receipt);
+      } catch(error) {
+        if (error instanceof KioskAuthorizationError) {
+          return res.status(403).json({error:'Unapproved or invalid kiosk identity.'});
+        }
+        if (error instanceof ClockValidationError) {
+          return res.status(error.code==='unauthorized'?403:422).json({
+            error:error.message, code:error.code
+          });
+        }
+        console.error('[CLOCK TEST API] Processing failure:',
+          error instanceof Error ? error.name : 'Unknown error');
+        return res.status(503).json({error:'Clock test service unavailable. Event remains pending.'});
+      }
+    });
+  }
 
   // 1. Backend Health & Service Status
   app.get('/api/health', (req, res) => {
