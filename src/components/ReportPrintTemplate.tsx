@@ -1,3 +1,4 @@
+import { payrollReviewStatus } from '../utils/payroll';
 import React from 'react';
 import { Employee, SA_HOLIDAYS } from '../types';
 
@@ -18,7 +19,7 @@ export const ReportPrintTemplate: React.FC<ReportPrintTemplateProps> = ({
   getDailyCombinedRecords,
   getDayAbbreviation
 }) => {
-  const { totalRangePaid } = getDailyCombinedRecords(printingEmployee, startDate, endDate);
+  const { totalRangePaid, totalRangeClocked } = getDailyCombinedRecords(printingEmployee, startDate, endDate);
 
   const getWeeksCount = (startStr: string, endStr: string): number => {
     if (!startStr || !endStr) return 1;
@@ -72,16 +73,15 @@ export const ReportPrintTemplate: React.FC<ReportPrintTemplateProps> = ({
           <h3 className="text-lg font-black uppercase mb-4 border-b border-gray-200 pb-2">Hours Verification Summary</h3>
           <div className="grid grid-cols-3 gap-4 font-sans text-black">
             <div className="bg-gray-100 p-4 rounded-xl text-center">
-              <p className="text-[10px] font-bold uppercase text-gray-500 font-sans font-bold">Range Total</p>
+              <p className="text-[10px] font-bold uppercase text-gray-500 font-sans font-bold">Net Payable Hours</p>
               <p className="text-2xl font-black text-blue-600 mt-2 font-mono">{formatTime(totalRangePaid)}</p>
-              <p className="text-[9px] text-gray-400 font-bold mt-1 uppercase font-sans">Deductions Applied</p>
+              <p className="text-[9px] text-gray-400 font-bold mt-1 uppercase font-sans">{totalRangePaid.toFixed(2)} decimal hours</p>
             </div>
             <div className="bg-gray-100 p-4 rounded-xl text-center">
-              <p className="text-[10px] font-bold uppercase text-gray-500 font-sans font-bold">Standard Breaks</p>
+              <p className="text-[10px] font-bold uppercase text-gray-500 font-sans font-bold">Gross & Applicable Breaks</p>
               <div className="text-[9px] font-black text-purple-700 uppercase mt-1.5 leading-tight font-sans">
-                Tea 1: 15 min<br />
-                Lunch: 30 min<br />
-                Tea 2: 15 min
+                Gross: {formatTime(totalRangeClocked)}<br />
+                Breaks: {formatTime(totalRangeClocked - totalRangePaid)}
               </div>
             </div>
             <div className="bg-gray-100 p-4 rounded-xl text-center flex flex-col justify-center">
@@ -103,7 +103,7 @@ export const ReportPrintTemplate: React.FC<ReportPrintTemplateProps> = ({
                 <th className="p-3 border border-gray-300 font-bold text-black">Date</th>
                 <th className="p-3 border border-gray-300 font-bold text-center text-black">Clock In</th>
                 <th className="p-3 border border-gray-300 font-bold text-center text-black">Clock Out</th>
-                <th className="p-3 border border-gray-300 font-bold text-center font-sans text-black">Total Hours</th>
+                <th className="p-3 border border-gray-300 font-bold text-center font-sans text-black">Net Payable Hours</th>
               </tr>
             </thead>
             <tbody>
@@ -134,15 +134,15 @@ export const ReportPrintTemplate: React.FC<ReportPrintTemplateProps> = ({
                         )}
                       </td>
                       <td className={`p-3 border border-gray-300 text-center font-mono ${isHoliday ? 'border-red-200 text-black' : 'text-black'}`}>{item.clockIn}</td>
-                      <td className={`p-3 border border-gray-300 text-center font-mono ${isHoliday ? 'border-red-200 text-black' : 'text-black'}`}>{item.clockOut}</td>
+                      <td className={`p-3 border border-gray-300 text-center font-mono ${isHoliday ? 'border-red-200 text-black' : 'text-black'}`}>{item.clockOut}<span className="block text-[9px]">{payrollReviewStatus(item.clockOut)}</span></td>
                       <td className={`p-3 border border-gray-300 text-center ${isHoliday ? 'border-red-200 text-black' : 'text-black'}`}>
                         <div className="flex flex-col items-center font-sans">
-                          <span className="text-gray-500 text-xs line-through font-sans">Clocked: {formatTime(item.clockedHours)}</span>
+                          <span className="text-gray-500 text-xs font-sans">Gross: {formatTime(item.clockedHours)}</span>
                           <span className="text-emerald-600 text-[8px] font-black uppercase my-0.5 leading-tight font-sans">
-                            -30min tea break<br/>
-                            -30min lunch break
+                            Applicable breaks: {formatTime(item.clockedHours - item.paidHours)}
                           </span>
-                          <span className="text-emerald-700 font-mono font-black text-sm">Paid: {formatTime(item.paidHours)}</span>
+                          <span className="text-emerald-700 font-mono font-black text-sm">Net payable: {formatTime(item.paidHours)}</span>
+                          <span className="text-xs">{item.paidHours.toFixed(2)} decimal hours</span>
                         </div>
                       </td>
                     </tr>
