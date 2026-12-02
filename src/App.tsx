@@ -158,6 +158,8 @@ export default function App() {
   const [pilotClockEmployeeId, setPilotClockEmployeeId] = useState<string | null>(null);
   const [pilotClockNotice, setPilotClockNotice] = useState<string | null>(null);
   const pilotClockBusyRef = useRef(false);
+  const clockSaveInFlight = useRef(false);
+  const clockConfirmationTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const pilotOwnerProfileId = isClockPilotLocalhost() ? employees.find(isOwnerClockPilotProfile)?.id : undefined;
   useEffect(() => {
     if (!isClockPilotLocalhost() || !pilotOwnerProfileId) return;
@@ -359,7 +361,6 @@ export default function App() {
 
   // Clocking, Time off and Money Borrowing parameters
   const [lastClockResult, setLastClockResult] = useState<string | null>(null);
-  const [scanComplete, setScanComplete] = useState(false);
   const [personalPinInput, setPersonalPinInput] = useState('');
   const [personalPinError, setPersonalPinError] = useState(false);
   const [pendingAction, setPendingAction] = useState('normal');
@@ -1148,19 +1149,6 @@ TS Joinery Kanban System`
     announce(`Order email drafted for ${kanbanId}`);
   };
 
-  // Cameras and users scan verification action
-  useEffect(() => {
-    if (view === 'scanning' && selectedEmployee) {
-      const waitTimer = setTimeout(() => {
-        setScanComplete(true);
-        setTimeout(() => {
-          processClockEvent(selectedEmployee);
-        }, 1200);
-      }, 3500);
-      return () => clearTimeout(waitTimer);
-    }
-  }, [view, selectedEmployee]);
-
   useEffect(() => {
     const handleCameraStream = async () => {
       // Guard: Never request camera during app startup, login screen, or unauthenticated/locked state
@@ -1172,7 +1160,7 @@ TS Joinery Kanban System`
         return;
       }
 
-      if (view === 'scanning' || isCapturing) {
+      if (isCapturing) {
         try {
           if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
             const media = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "user", width: 1280, height: 720 } });
@@ -1199,7 +1187,7 @@ TS Joinery Kanban System`
         streamRef.current = null;
       }
     };
-  }, [view, isCapturing, isLocked, currentUser]);
+  }, [isCapturing, isLocked, currentUser]);
 
   // ==========================================
   // TRANSACTION SUBMISSIONS AND EVENTS
@@ -1598,8 +1586,8 @@ TS Joinery Kanban System`
         processMoneyBorrow(selectedEmployee!);
       } else if (pendingAction === 'archive') {
         setView('emp_archive_reason');
-      } else {
-        processClockEvent(selectedEmployee!);
+      } else if (pendingAction === 'time_off_out' && selectedEmployee) {
+        void processClockEvent(selectedEmployee, 'start_break');
       }
       setSupervisorApprovalPinInput('');
     } else {
@@ -2016,19 +2004,18 @@ TS Joinery Kanban System`
     setView('personal_pin_entry');
   };
 
-  const processClockEvent = async (emp: Employee, forcedIntent?: 'In' | 'Out' | 'Break') => {
+  const processClockEvent = async (emp: Employee, action: 'clock' | 'start_break' | 'return' = 'clock') => {
+    const returningFromBreak = action === 'return';
     // An opt-in localhost pilot follows the EXISTING personal PIN and Clocking
     // screens but writes ONLY to its isolated test journal and test Firestore.
     if (isClockPilotLocalhost() && pilotClockEmployeeId === emp.id) {
       if (pilotClockBusyRef.current) return;
       pilotClockBusyRef.current = true;
       try {
-        if (!['normal', 'hub_login', 'clock_toggle'].includes(pendingAction) || forcedIntent === 'Break') {
+        if (!['normal', 'hub_login', 'clock_toggle'].includes(pendingAction) || action !== 'clock') {
           throw new Error('This pilot tests normal clock-in/out only, not breaks or special requests.');
         }
-        const intent: 'In' | 'Out' = forcedIntent === 'In' || forcedIntent === 'Out'
-          ? forcedIntent
-          : emp.status === 'In' ? 'Out' : 'In';
+        const intent = emp.status === 'In' ? 'Out' : 'In';
         const receipt = await recordOwnerClockPilotEvent(emp, intent);
         const notice = receipt.sync === 'confirmed'
           ? 'TEST CLOCKING — VERIFIED IN TEST FIRESTORE. Real employee hours were not changed.'
@@ -2048,7 +2035,6 @@ TS Joinery Kanban System`
         console.error('[CLOCKING PILOT SAVE FAILED]',error);
         alert('TEST CLOCKING NOT RECORDED: '+msg);
         setView('dashboard');
-        setScanComplete(false);
         setSelectedEmployee(null);
         setPilotClockEmployeeId(null);
         setPilotClockNotice(null);
@@ -2058,6 +2044,8 @@ TS Joinery Kanban System`
       return;
     }
 
+    if (clockSaveInFlight.current) return;
+    clockSaveInFlight.current = true;
     try {
       // Keep Clocking writes from local and preview hosts on isolated Firebase.
       const host = typeof window !== 'undefined' ? window.location.hostname : '';
@@ -2072,16 +2060,21 @@ TS Joinery Kanban System`
       let staleShiftRecordToArchive: ShiftRecord | null = null;
 
       // 1. Determine Intent
-      if (pendingAction === 'time_off_out') {
-        newStatus = 'Break';
-        actionMsg = `Time off logged: ${timeOffReason}`;
-      } else if (pendingAction === 'time_off_in') {
+      if (returningFromBreak) {
+        if (emp.status !== 'Break' || !Number.isFinite(Date.parse(emp.shiftStartTime || ''))) {
+          throw new Error('A valid shift on break is required.');
+        }
         newStatus = 'In';
-        actionMsg = `Returned to work.`;
-      } else if (forcedIntent) {
-        newStatus = forcedIntent;
-        actionMsg = newStatus === 'In' ? `You have clocked in.` : newStatus === 'Out' ? `You have clocked out.` : `Time off logged.`;
+        actionMsg = 'Returned to work.';
+      } else if (action === 'start_break') {
+        if (emp.status !== 'In' || !timeOffReason.trim() ||
+            !Number.isFinite(Date.parse(emp.shiftStartTime || ''))) {
+          throw new Error('A valid open shift and a reason are required to start a break.');
+        }
+        newStatus = 'Break';
+        actionMsg = 'Break approved: ' + timeOffReason;
       } else {
+        if (emp.status === 'Break') throw new Error('Return from break before clocking out.');
         // Automatic state resolution with Stale Open Shift Check
         if (emp.status === 'In') {
           if (emp.shiftStartTime) {
@@ -2129,7 +2122,7 @@ TS Joinery Kanban System`
         }
       }
       
-      console.log('[Clocking Debug] Attendance record found for:', emp.name, 'Current status:', emp.status, 'Forced intent:', forcedIntent, 'New calculated status:', newStatus, 'Stale recovery:', isStaleRecoveryAction);
+      console.log('[Clocking Debug] Attendance record found for:', emp.name, 'Current status:', emp.status, 'New calculated status:', newStatus, 'Stale recovery:', isStaleRecoveryAction);
       
       if (!isCloudLive) throw new Error('Cloud connection unavailable. Clocking NOT saved.');
 
@@ -2148,21 +2141,17 @@ TS Joinery Kanban System`
         updateData.breaks = breaks;
       } else if (newStatus === 'In') {
         updateData.currentBreakReason = null;
-        if (pendingAction === 'time_off_in') {
+        if (returningFromBreak) {
           const breaks = [...(emp.breaks || [])];
-          if (breaks.length > 0) {
-            const lastBreakIdx = breaks.map(b => b.returnedAt).lastIndexOf(null);
-            if (lastBreakIdx > -1) {
-              breaks[lastBreakIdx] = { ...breaks[lastBreakIdx], returnedAt: clockTime.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) };
-            } else {
-              breaks[breaks.length - 1] = { ...breaks[breaks.length - 1], returnedAt: clockTime.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) };
-            }
+          const latest = breaks.at(-1);
+          if (!latest || latest.returnedAt !== null) {
+            throw new Error('Open break record could not be matched.');
           }
+          breaks[breaks.length - 1] = { ...latest, returnedAt: updateData.lastClock! };
           updateData.breaks = breaks;
+        } else {
+          updateData.shiftStartTime = clockTime.toISOString();
         }
-
-        // Handle starting new shift
-        updateData.shiftStartTime = clockTime.toISOString();
 
         // If this clock-in was recovering from a stale open shift, append the isolated stale record to shifts
         if (isStaleRecoveryAction && staleShiftRecordToArchive) {
@@ -2243,12 +2232,14 @@ TS Joinery Kanban System`
         transaction.update(employeeRef, updateData);
       });
       setEmployees(prev => prev.map(e => e.id === emp.id ? { ...e, ...updateData } : e));
-      setLastClockResult(newStatus);
+      setLastClockResult(returningFromBreak ? 'Return' : newStatus);
       setView('success_screen');
       setPersonalPinInput('');
       setSupervisorApprovalPinInput('');
 
-      if (newStatus === 'In') {
+      if (returningFromBreak) {
+        announce(actionMsg);
+      } else if (newStatus === 'In') {
         handleClockInSuccess(emp.name || 'Artisan');
       } else if (newStatus === 'Out') {
         handleClockOutSuccess(emp.name || 'Artisan');
@@ -2257,10 +2248,10 @@ TS Joinery Kanban System`
       }
       auditLogger.log('CLOCK_EVENT', emp.name || 'Unknown Artisan', actionMsg);
 
-      setTimeout(() => {
+      clearTimeout(clockConfirmationTimer.current);
+      clockConfirmationTimer.current = setTimeout(() => {
         setView('dashboard');
         setSelectedEmployee(null);
-        setScanComplete(false);
         setPendingAction('normal');
         setTimeOffReason('');
         setLastClockResult(null);
@@ -2268,9 +2259,12 @@ TS Joinery Kanban System`
     } catch(e) {
       console.error('[CLOCKING SAVE FAILED]', e);
       announce('Clocking NOT saved. Please inform your supervisor.');
-      alert('CLOCKING NOT SAVED. Firestore did not confirm this event. Please inform your supervisor.');
+      alert('CLOCKING NOT SAVED. Please inform your supervisor.');
       setView('dashboard');
-      setScanComplete(false);
+      setSelectedEmployee(null);
+      setPendingAction('normal');
+    } finally {
+      clockSaveInFlight.current = false;
     }
   };
 
@@ -3367,8 +3361,12 @@ TS Joinery Kanban System`
                 {pilotClockEmployeeId !== selectedEmployee.id && (selectedEmployee.status === 'In' || selectedEmployee.status === 'Break') && (
                   <button
                     onClick={() => {
-                      setScanComplete(false);
-                      setView('scanning');
+                      if (selectedEmployee.status === 'Break') {
+                        void processClockEvent(selectedEmployee, 'return');
+                      } else {
+                        setTimeOffReason('');
+                        setView('emp_time_off');
+                      }
                     }}
                     className="w-full p-4 bg-purple-500/10 border border-purple-500/30 hover:bg-purple-500/20 rounded-2xl text-purple-300 transition-all flex items-center justify-center gap-2 active:scale-95"
                   >
@@ -3379,17 +3377,6 @@ TS Joinery Kanban System`
                   </button>
                 )}
 
-                {/* FACIAL CAMERA SCAN OPTION */}
-                <button 
-                  onClick={() => {
-                    setScanComplete(false);
-                    setView('scanning');
-                  }} 
-                  className="w-full p-4 bg-blue-500/10 border border-blue-500/30 hover:bg-blue-500/20 rounded-2xl text-blue-400 transition-all flex items-center justify-center gap-2 active:scale-95"
-                >
-                  <Icon name="camera" size={20} />
-                  <span className="text-xs font-black uppercase tracking-wider">FACIAL SCAN VERIFICATION</span>
-                </button>
 
                 {/* Cancel Button */}
                 <button 
@@ -3411,12 +3398,9 @@ TS Joinery Kanban System`
                 </p>
 
                 {/* Primary Action Button based on Current Status */}
-                {selectedEmployee.status === 'In' || selectedEmployee.isClockedIn ? (
+                {selectedEmployee.status === 'In' ? (
                   <button 
-                    onClick={() => {
-                      setScanComplete(false);
-                      setView('scanning');
-                    }}
+                    onClick={() => void processClockEvent(selectedEmployee)}
                     className="w-full p-6 rounded-3xl text-center border-2 border-red-500/60 bg-red-500/20 hover:bg-red-500/30 text-red-400 hover:text-white shadow-2xl active:scale-95 transition-all flex items-center justify-center gap-4"
                   >
                     <div className="p-3 rounded-2xl bg-red-500/30 text-red-300">
@@ -3428,10 +3412,7 @@ TS Joinery Kanban System`
                   </button>
                 ) : selectedEmployee.status === 'Break' ? (
                   <button 
-                    onClick={() => {
-                      setScanComplete(false);
-                      setView('scanning');
-                    }}
+                    onClick={() => void processClockEvent(selectedEmployee, 'return')}
                     className="w-full p-6 rounded-3xl text-center border-2 border-purple-500/60 bg-purple-500/20 hover:bg-purple-500/30 text-purple-300 hover:text-white shadow-2xl active:scale-95 transition-all flex items-center justify-center gap-4"
                   >
                     <div className="p-3 rounded-2xl bg-purple-500/30 text-purple-200">
@@ -3443,10 +3424,7 @@ TS Joinery Kanban System`
                   </button>
                 ) : (
                   <button 
-                    onClick={() => {
-                      setScanComplete(false);
-                      setView('scanning');
-                    }}
+                    onClick={() => void processClockEvent(selectedEmployee)}
                     className="w-full p-6 rounded-3xl text-center border-2 border-emerald-500/60 bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-400 hover:text-white shadow-2xl active:scale-95 transition-all flex items-center justify-center gap-4"
                   >
                     <div className="p-3 rounded-2xl bg-emerald-500/30 text-emerald-300">
@@ -3458,19 +3436,6 @@ TS Joinery Kanban System`
                   </button>
                 )}
 
-                {/* FACIAL SCAN ALTERNATIVE */}
-                <button 
-                  onClick={() => {
-                    setScanComplete(false);
-                    setView('scanning');
-                  }}
-                  className="w-full p-4 bg-purple-500/10 border border-purple-500/30 hover:bg-purple-500/20 rounded-2xl text-purple-300 transition-all flex items-center justify-center gap-2 active:scale-95"
-                >
-                  <Icon name="camera" size={20} />
-                  <span className="text-xs font-black uppercase tracking-wider">
-                    {selectedEmployee.status === 'In' || selectedEmployee.isClockedIn ? 'FACIAL SCAN CLOCK OUT' : 'FACIAL SCAN CLOCK IN'}
-                  </span>
-                </button>
 
                 {/* Back & Cancel Buttons */}
                 <div className="flex gap-3">
@@ -3493,24 +3458,6 @@ TS Joinery Kanban System`
                 </div>
               </div>
             )}
-          </div>
-        </div>
-      )}
-
-      {/* VIEW SCANNING PROFILE CAMERA PREVIEW */}
-      {view === 'scanning' && selectedEmployee && (
-        <div className="fixed inset-0 z-[200] bg-[#0c0c0c] flex flex-col items-center justify-center animate-in slide-in-from-bottom-20 italic font-sans text-center">
-          <div className="bg-[#151515] p-12 rounded-[5rem] border border-white/10 text-center w-full max-w-lg shadow-[0_50px_100px_rgba(0,0,0,0.8)]">
-            <div className="relative w-80 h-80 mx-auto mb-8 overflow-hidden rounded-[3rem] border border-white/5">
-              <video ref={videoRef} autoPlay playsInline muted className="w-full h-full object-cover" />
-              <div className="absolute inset-0 bg-gradient-to-t from-black/50 to-transparent" />
-              {!scanComplete && <div className="absolute inset-x-0 h-1 bg-emerald-400 shadow-[0_0_20px_theme(colors.emerald.400)]" style={{ animation: 'scan 3s linear infinite' }} />}
-            </div>
-            <h2 className="text-2xl font-black uppercase italic tracking-tighter mb-1 text-white">{scanComplete ? 'Verified' : 'Verifying Identity...'}</h2>
-            <p className="text-gray-500 text-[11px] font-black uppercase mb-8 tracking-widest">{selectedEmployee.name} {selectedEmployee.surname}</p>
-            <div className="w-full bg-black/40 h-4 rounded-full overflow-hidden">
-              <div className={`h-full rounded-full transition-all duration-[3000ms] ease-linear ${scanComplete ? 'w-full bg-emerald-500' : 'w-0 bg-blue-500'}`} />
-            </div>
           </div>
         </div>
       )}
@@ -3683,7 +3630,7 @@ TS Joinery Kanban System`
       {view === 'success_screen' && selectedEmployee && (
         <div className="fixed inset-0 z-[500] bg-black/95 flex flex-col items-center justify-center p-12 text-center animate-in fade-in font-sans">
           <div className={`w-64 h-64 rounded-full border-[15px] p-2 shadow-2xl mb-12 overflow-hidden ${
-            lastClockResult === 'In' || lastClockResult === 'HR_Request' ? 'border-emerald-500 shadow-emerald-500/30' : 
+            lastClockResult === 'In' || lastClockResult === 'Return' || lastClockResult === 'HR_Request' ? 'border-emerald-500 shadow-emerald-500/30' :
             lastClockResult === 'Break' ? 'border-purple-500 shadow-purple-500/30' : 
             'border-red-500 shadow-red-500/30'
           }`}>
@@ -3693,6 +3640,8 @@ TS Joinery Kanban System`
             {pilotClockNotice
               ? (lastClockResult === 'In' ? 'TEST IN SAVED' : 'TEST OUT SAVED')
               : lastClockResult === 'HR_Request' ? 'REQUEST SUBMITTED'
+              : lastClockResult === 'Break' ? 'BREAK SAVED'
+              : lastClockResult === 'Return' ? 'RETURN TO WORK SAVED'
               : lastClockResult === 'Archive' ? 'PROFILE ARCHIVED' : 'IDENTITY VERIFIED'}
           </h2>
           {pilotClockNotice && (
@@ -3708,9 +3657,9 @@ TS Joinery Kanban System`
           <p className="text-3xl font-black text-gray-500 uppercase tracking-widest mb-16">{selectedEmployee.name} {selectedEmployee.surname}</p>
           <button 
             onClick={() => {
+              clearTimeout(clockConfirmationTimer.current);
               setView('dashboard'); 
               setSelectedEmployee(null); 
-              setScanComplete(false); 
               setPendingAction('normal'); 
               setTimeOffReason('');
               setLastClockResult(null);
@@ -3720,17 +3669,17 @@ TS Joinery Kanban System`
               setActionSubMenu('menu');
             }}
             className={`bg-[#151515] w-full max-w-md p-14 rounded-[5rem] text-center border-b-[16px] shadow-2xl active:scale-95 transition-all ${
-              lastClockResult === 'In' || lastClockResult === 'HR_Request' ? 'border-emerald-500 hover:bg-emerald-900/20' : 
+              lastClockResult === 'In' || lastClockResult === 'Return' || lastClockResult === 'HR_Request' ? 'border-emerald-500 hover:bg-emerald-900/20' :
               lastClockResult === 'Break' ? 'border-purple-500 hover:bg-purple-900/20' : 
               'border-red-500 hover:bg-red-900/20'
             }`}
           >
             <p className={`font-mono font-black italic uppercase leading-none tracking-tighter text-6xl md:text-8xl ${
-              lastClockResult === 'In' || lastClockResult === 'HR_Request' ? 'text-emerald-500' : 
+              lastClockResult === 'In' || lastClockResult === 'Return' || lastClockResult === 'HR_Request' ? 'text-emerald-500' :
               lastClockResult === 'Break' ? 'text-purple-500' : 
               'text-red-500'
             }`}>
-              {lastClockResult === 'In' ? 'IN' : lastClockResult === 'Break' ? 'TIME OFF' : lastClockResult === 'HR_Request' ? 'OK' : lastClockResult === 'Archive' ? 'ARCHIVED' : 'OUT'}
+              {lastClockResult === 'In' || lastClockResult === 'Return' ? 'IN' : lastClockResult === 'Break' ? 'TIME OFF' : lastClockResult === 'HR_Request' ? 'OK' : lastClockResult === 'Archive' ? 'ARCHIVED' : 'OUT'}
             </p>
             {pilotClockNotice && <p className="text-sm uppercase font-black text-white mt-5">Tap to return to test dashboard and verify Firestore</p>}
           </button>
