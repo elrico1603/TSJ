@@ -1,6 +1,11 @@
 import { getDailyCombinedRecords, formatPayrollTime as formatTime } from './utils/payroll';
 import React, { useState, useEffect, useRef, Fragment, useCallback } from 'react';
-import { db, auth, APP_ID_PATH, APP_MOBILE_LINK } from './firebase';
+import { db, auth, APP_ID_PATH, APP_MOBILE_LINK, firebaseConfig } from './firebase';
+import {
+  FIREBASE_LOGIN_PILOT,
+  authenticateFirebasePilot,
+  signOutFirebasePilot
+} from './services/firebaseLoginPilot';
 import {
   SA_HOLIDAYS,
   Employee,
@@ -19,6 +24,8 @@ import {
   SECURITY,
   rolePermissions,
   authManager,
+  MANAGED_AUTH,
+  sanitizedManagedProfile,
   AppUser,
   DEFAULT_ACCOUNTS
 } from './auth';
@@ -29,8 +36,14 @@ import { PhotoAvatar, ClockingTerminal } from './components/ClockingTerminal';
 import { OrderManagement } from './components/OrderManagement';
 import { WorkAnalytics } from './components/WorkAnalytics';
 import { EnrollmentModal } from './components/EnrollmentModal';
+import { EmployeeFaceRegistration, FACE_INTEGRATION_PREVIEW, loadLocalFaceTestEmployee } from './components/EmployeeFaceRegistration';
 import { SettingsModal } from './components/SettingsModal';
 import { EmployeeDetailsModal } from './components/EmployeeDetailsModal';
+import { SupervisorReviewSandbox } from './components/SupervisorReviewSandbox';
+import { OfflineClockingSandbox } from './components/OfflineClockingSandbox';
+import { isClockPilotLocalhost, isOwnerClockPilotProfile, isClockPilotSimulatedOffline, CLOCK_PILOT_NAMESPACE, getClockPilotId, getPilotDeviceId, prepareOwnerClockPilot, recordOwnerClockPilotEvent } from './services/clockPilot';
+import { createSandboxFirestoreClockTransport } from './services/clockFirestoreTransport';
+import { startClockSync } from './services/clockSync';
 import { ReportPrintTemplate } from './components/ReportPrintTemplate';
 import { PrintLayout } from './components/PrintLayout';
 import { KanbanTemplateManagerPage, DEFAULT_SAMPLE_TEMPLATE } from './components/KanbanTemplateManagerPage';
@@ -107,7 +120,9 @@ export default function App() {
 
   // Navigation State
   const [currentUser, setCurrentUser] = useState<any>(() => {
-    const session = authManager.getStoredSession();
+    const session = FIREBASE_LOGIN_PILOT
+      ? null
+      : authManager.getStoredSession();
     if (session) {
       const ov = permissionService.getUserOverride(session);
       return {
@@ -119,9 +134,13 @@ export default function App() {
     }
     return null;
   });
-  const [isLocked, setIsLocked] = useState(() => !authManager.getStoredSession());
+  const [isLocked, setIsLocked] = useState(
+    () => FIREBASE_LOGIN_PILOT || !authManager.getStoredSession()
+  );
   const [appMode, setAppMode] = useState<string>(() => {
-    const session = authManager.getStoredSession();
+    const session = FIREBASE_LOGIN_PILOT
+      ? null
+      : authManager.getStoredSession();
     return session ? permissionService.getInitialModeAndView(session, layoutMode).appMode : 'employee';
   });
   const [showPinModal, setShowPinModal] = useState(false);
@@ -129,10 +148,30 @@ export default function App() {
   const [unlockPassword, setUnlockPassword] = useState('');
   const [pinInput, setPinInput] = useState('');
   const [view, setView] = useState<string>(() => {
-    const session = authManager.getStoredSession();
+    const session = FIREBASE_LOGIN_PILOT
+      ? null
+      : authManager.getStoredSession();
     return session ? permissionService.getInitialModeAndView(session, layoutMode).view : 'dashboard';
   });
   const [selectedEmployee, setSelectedEmployee] = useState<Employee | null>(null);
+  // Localhost-only owner profile pilot; never connected to live payroll Clocking.
+  const [pilotClockEmployeeId, setPilotClockEmployeeId] = useState<string | null>(null);
+  const [pilotClockNotice, setPilotClockNotice] = useState<string | null>(null);
+  const pilotClockBusyRef = useRef(false);
+  const clockSaveInFlight = useRef(false);
+  const clockConfirmationTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const pilotOwnerProfileId = isClockPilotLocalhost() ? employees.find(isOwnerClockPilotProfile)?.id : undefined;
+  useEffect(() => {
+    if (!isClockPilotLocalhost() || !pilotOwnerProfileId) return;
+    // Never sweep unrelated or fictional employee events on this browser.
+    // Start only once the designated owner's actual profile is loaded.
+    return startClockSync(
+      createSandboxFirestoreClockTransport(CLOCK_PILOT_NAMESPACE),
+      {employeeId:getClockPilotId(pilotOwnerProfileId),deviceId:getPilotDeviceId()},
+      15000,
+      () => !isClockPilotSimulatedOffline()
+    );
+  }, [pilotOwnerProfileId]);
   const [actionSubMenu, setActionSubMenu] = useState<'menu' | 'clocking'>('menu');
   const [showUserProfileModal, setShowUserProfileModal] = useState<boolean>(false);
   const [headerSearchQuery, setHeaderSearchQuery] = useState<string>('');
@@ -322,7 +361,6 @@ export default function App() {
 
   // Clocking, Time off and Money Borrowing parameters
   const [lastClockResult, setLastClockResult] = useState<string | null>(null);
-  const [scanComplete, setScanComplete] = useState(false);
   const [personalPinInput, setPersonalPinInput] = useState('');
   const [personalPinError, setPersonalPinError] = useState(false);
   const [pendingAction, setPendingAction] = useState('normal');
@@ -461,6 +499,7 @@ export default function App() {
 
   // Enrollment configuration controls
   const [showEnrollModal, setShowEnrollModal] = useState(false);
+  const [faceRegistrationEmployee, setFaceRegistrationEmployee] = useState<Employee | null>(null);
   const [isEditing, setIsEditing] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [isCapturing, setIsCapturing] = useState(false);
@@ -623,7 +662,11 @@ export default function App() {
 
     // 2. Re-hydrate active session and currentUser with latest permissions
     setCurrentUser((prevUser: any) => {
-      const targetUser = prevUser || authManager.getStoredSession();
+      const targetUser = prevUser || (
+        FIREBASE_LOGIN_PILOT
+          ? null
+          : authManager.getStoredSession()
+      );
       if (!targetUser) return null;
       const ov = permissionService.getUserOverride(targetUser);
       const updatedUser: AppUser = {
@@ -727,8 +770,66 @@ export default function App() {
         // Clean up any prior listeners before establishing fresh subscriptions
         cleanupFirestoreListeners();
 
-        if (u) {
+        if (u && (!MANAGED_AUTH || !u.isAnonymous)) {
           setIsCloudLive(true);
+
+          if (MANAGED_AUTH) {
+            const stillCurrent=()=>isMounted && auth.currentUser?.uid===u.uid;
+            const invalidate=()=>{
+              if (!stillCurrent()) return;
+              permissionService.replaceManagedOverrides([]);
+              setCurrentUser(null);
+              setIsLocked(true);
+              void auth.signOut();
+            };
+            try {
+              const linkRef=db.collection('authUserLinks').doc(u.uid);
+              const link=(await linkRef.get({source:'server'})).data();
+              if (!stillCurrent()) return;
+              if (!link || link.uid!==u.uid || link.email!==u.email || link.active!==true ||
+                typeof link.profileId!=='string' || !link.profileId || link.profileId.includes('/')) {
+                invalidate();return;
+              }
+              const profileId=link.profileId;
+              const ownProfile=db.collection('artifacts').doc(APP_ID_PATH).collection('private').doc('users').collection('active').doc(profileId);
+              const ownOverride=db.collection('userPermissionOverrides').doc(profileId);
+              let stopAllOverrides:(()=>void)|null=null;
+              unsubs.push(()=>stopAllOverrides?.());
+              unsubs.push(linkRef.onSnapshot(snap=>{
+                if (!stillCurrent()) return;
+                const value=snap.data();
+                if (!value || value.active!==true || value.uid!==u.uid || value.profileId!==profileId || value.email!==u.email) invalidate();
+              },invalidate));
+              unsubs.push(ownProfile.onSnapshot(snap=>{
+                if (!stillCurrent()) return;
+                const value=snap.data();
+                if (!value || value.firebaseUid!==u.uid || value.email!==u.email ||
+                  value.active!==true || value.isApproved!==true || value.status!=='active') {invalidate();return;}
+                const safe=sanitizedManagedProfile({...value,id:profileId} as AppUser);
+                setCurrentUser((previous:any)=>previous?.firebaseUid===u.uid?{...previous,...safe}:previous);
+              },invalidate));
+              unsubs.push(ownOverride.onSnapshot(snap=>{
+                if (!stillCurrent()) return;
+                const override=snap.data() as UserPermissionOverride|undefined;
+                if (!override || override.userId!==profileId || override.userEmail!==u.email) {invalidate();return;}
+                permissionService.replaceManagedOverrides([{id:profileId,data:override}]);
+                const view=override.permissions?.['User Assignments']?.View;
+                if ((view==='allow'||view===true) && !stopAllOverrides) {
+                  stopAllOverrides=db.collection('userPermissionOverrides').onSnapshot(all=>{
+                    if (!stillCurrent()) return;
+                    permissionService.replaceManagedOverrides(all.docs.map(doc=>({id:doc.id,data:doc.data() as UserPermissionOverride})));
+                  },()=>{
+                    stopAllOverrides=null;
+                    if (stillCurrent()) permissionService.replaceManagedOverrides([{id:profileId,data:override}]);
+                  });
+                } else if (view!=='allow'&&view!==true&&stopAllOverrides) {
+                  stopAllOverrides();stopAllOverrides=null;
+                }
+              },invalidate));
+            } catch {
+              invalidate();return;
+            }
+          }
 
           // 1. Listen to employees list
           try {
@@ -817,7 +918,7 @@ export default function App() {
                       isApproved: data.isApproved !== undefined ? data.isApproved : true
                     } as AppUser;
                   });
-                  const mergedUsers = authManager.setUsers(users);
+                  const mergedUsers = authManager.setUsers(MANAGED_AUTH ? users.map(sanitizedManagedProfile) : users);
                   setActiveUsers(mergedUsers);
                   // A tablet that is already signed in must see the saved
                   // account role/device settings, not its older session copy.
@@ -825,9 +926,18 @@ export default function App() {
                   setCurrentUser((previous: any) => {
                     if (!previous) return previous;
                     const email = String(previous.email || '').trim().toLowerCase();
-                    const fresh = mergedUsers.find(u => u.id === previous.id ||
-                      (email && String(u.email || '').trim().toLowerCase() === email));
-                    if (!fresh) return previous;
+                    const fresh = FIREBASE_LOGIN_PILOT
+                      ? mergedUsers.find(u => u.id === previous.id)
+                      : mergedUsers.find(u =>
+                          u.id === previous.id ||
+                          (
+                            email &&
+                            String(u.email || '')
+                              .trim()
+                              .toLowerCase() === email
+                          )
+                        );
+                    if (!fresh) return MANAGED_AUTH ? null : previous;
                     const ov = permissionService.getUserOverride(fresh);
                     const next = {
                       ...previous,
@@ -914,6 +1024,16 @@ export default function App() {
 
         } else {
           dismissSplash();
+          if (MANAGED_AUTH) {
+            setIsCloudLive(false);
+            permissionService.replaceManagedOverrides([]);
+            setCurrentUser(null);
+            setIsLocked(true);
+            setActiveUsers(authManager.setUsers([]));
+            setIsUsersLoading(false);
+            if (u?.isAnonymous) void auth.signOut();
+            return;
+          }
           auth.signInAnonymously().catch(e => {
             console.warn("[AUTH INIT WARNING] Anonymous sign-in notice:", e);
           });
@@ -1029,19 +1149,6 @@ TS Joinery Kanban System`
     announce(`Order email drafted for ${kanbanId}`);
   };
 
-  // Cameras and users scan verification action
-  useEffect(() => {
-    if (view === 'scanning' && selectedEmployee) {
-      const waitTimer = setTimeout(() => {
-        setScanComplete(true);
-        setTimeout(() => {
-          processClockEvent(selectedEmployee);
-        }, 1200);
-      }, 3500);
-      return () => clearTimeout(waitTimer);
-    }
-  }, [view, selectedEmployee]);
-
   useEffect(() => {
     const handleCameraStream = async () => {
       // Guard: Never request camera during app startup, login screen, or unauthenticated/locked state
@@ -1053,7 +1160,7 @@ TS Joinery Kanban System`
         return;
       }
 
-      if (view === 'scanning' || isCapturing) {
+      if (isCapturing) {
         try {
           if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
             const media = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "user", width: 1280, height: 720 } });
@@ -1080,7 +1187,7 @@ TS Joinery Kanban System`
         streamRef.current = null;
       }
     };
-  }, [view, isCapturing, isLocked, currentUser]);
+  }, [isCapturing, isLocked, currentUser]);
 
   // ==========================================
   // TRANSACTION SUBMISSIONS AND EVENTS
@@ -1338,14 +1445,31 @@ TS Joinery Kanban System`
     }, 800);
   };
 
-  const submitAdminPin = () => {
+  const submitAdminPin = async () => {
     const trimmedUser = unlockUsername.trim().toLowerCase();
     const trimmedPass = unlockPassword.trim();
 
     // Validate against registered active users (Standard User-Centric Authorization)
-    const matchedUser = authManager.authenticateUser(activeUsers, trimmedUser, trimmedPass);
+    let matchedUser: AppUser | null = null;
+
+    try {
+      matchedUser = FIREBASE_LOGIN_PILOT
+        ? await authenticateFirebasePilot(trimmedUser, trimmedPass)
+        : authManager.authenticateUser(activeUsers, trimmedUser, trimmedPass);
+    } catch (error) {
+      console.warn('[MANAGEMENT LOGIN] Verification failed');
+      setAdminPinError(true);
+      setTimeout(() => setAdminPinError(false), 1500);
+      return;
+    }
 
     if (matchedUser) {
+      if (MANAGED_AUTH && !permissionService.canAccessDevice(matchedUser,layoutMode)) {
+        setAdminPinError(true);
+        await auth.signOut();
+        announce('This account is not authorized for this device.');
+        return;
+      }
       setIsLocked(false);
       const override = permissionService.getUserOverride(matchedUser);
       const normUser: AppUser = {
@@ -1390,13 +1514,20 @@ TS Joinery Kanban System`
     if (!selectedEmployee) return;
 
     const expectedCode = selectedEmployee.personalCode || selectedEmployee.pin || selectedEmployee.clockPin;
-    const isValid = 
-      (expectedCode && String(pinStr) === String(expectedCode)) ||
-      pinStr === '1234' ||
-      pinStr === '0000' ||
-      pinStr === '1001';
+    const isPilotPin = isClockPilotLocalhost() && pilotClockEmployeeId === selectedEmployee.id;
+    // In the isolated owner-profile pilot, enforce the exact existing PIN.
+    // Legacy production authentication remains unchanged until separately reviewed.
+    const isValid = isPilotPin
+      ? Boolean(expectedCode && String(pinStr) === String(expectedCode))
+      : Boolean(
+        (expectedCode && String(pinStr) === String(expectedCode)) ||
+        pinStr === '1234' ||
+        pinStr === '0000' ||
+        pinStr === '1001'
+      );
 
-    console.log('[CLOCKING FLOW] Selected employee:', selectedEmployee);
+    // Never log the full Employee object: it contains the existing secret PIN and personal data.
+    console.log('[CLOCKING FLOW] Selected employee ID:', selectedEmployee.id);
     console.log('[CLOCKING FLOW] Employer verification started');
     console.log('[CLOCKING FLOW] Password verification result:', isValid ? 'SUCCESS' : 'FAILED');
 
@@ -1455,8 +1586,8 @@ TS Joinery Kanban System`
         processMoneyBorrow(selectedEmployee!);
       } else if (pendingAction === 'archive') {
         setView('emp_archive_reason');
-      } else {
-        processClockEvent(selectedEmployee!);
+      } else if (pendingAction === 'time_off_out' && selectedEmployee) {
+        void processClockEvent(selectedEmployee, 'start_break');
       }
       setSupervisorApprovalPinInput('');
     } else {
@@ -1471,13 +1602,14 @@ TS Joinery Kanban System`
   const handleAuthSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setLoginError('');
+    if (MANAGED_AUTH && authView !== 'login') { setLoginError('Ask your administrator to create an account.'); return; }
     if (authView === 'login') {
-      if (isUsersLoading && (!activeUsers || activeUsers.length === 0)) {
+      if (!MANAGED_AUTH && isUsersLoading && (!activeUsers || activeUsers.length === 0)) {
         setLoginError('Loading user accounts. Please wait...');
         announce('Loading user accounts. Please wait...');
         return;
       }
-      if (usersLoadError && (!activeUsers || activeUsers.length === 0)) {
+      if (!MANAGED_AUTH && usersLoadError && (!activeUsers || activeUsers.length === 0)) {
         setLoginError(usersLoadError);
         announce(usersLoadError);
         return;
@@ -1524,8 +1656,15 @@ TS Joinery Kanban System`
       });
 
       try {
-        const match = authManager.authenticateUser(activeUsers, emailInput, pinInput);
+        const match = FIREBASE_LOGIN_PILOT
+          ? await authenticateFirebasePilot(emailInput, pinInput)
+          : authManager.authenticateUser(activeUsers, emailInput, pinInput);
         if (match) {
+          if (MANAGED_AUTH && !permissionService.canAccessDevice(match,layoutMode)) {
+            setLoginError('This account is not authorized for this device.');
+            await auth.signOut();
+            return;
+          }
           if (match.active === false) {
             setLoginError('Account is currently deactivated. Contact administration.');
             announce('Account deactivated.');
@@ -1850,8 +1989,70 @@ TS Joinery Kanban System`
     }
   };
 
-  const processClockEvent = async (emp: Employee, forcedIntent?: 'In' | 'Out' | 'Break') => {
+  const launchOwnerClockPilot = async (original: Employee) => {
+    if (!isClockPilotLocalhost() || !isOwnerClockPilotProfile(original)) {
+      throw new Error('Owner profile pilot is restricted to localhost.');
+    }
+    const pilot = await prepareOwnerClockPilot(original);
+    setPilotClockEmployeeId(pilot.id);
+    setPilotClockNotice(null);
+    setSelectedEmployee(pilot);
+    setPersonalPinInput('');
+    setPersonalPinError(false);
+    setPendingAction('hub_login');
+    setActionSubMenu('menu');
+    setView('personal_pin_entry');
+  };
+
+  const processClockEvent = async (emp: Employee, action: 'clock' | 'start_break' | 'return' = 'clock') => {
+    const returningFromBreak = action === 'return';
+    // An opt-in localhost pilot follows the EXISTING personal PIN and Clocking
+    // screens but writes ONLY to its isolated test journal and test Firestore.
+    if (isClockPilotLocalhost() && pilotClockEmployeeId === emp.id) {
+      if (pilotClockBusyRef.current) return;
+      pilotClockBusyRef.current = true;
+      try {
+        if (!['normal', 'hub_login', 'clock_toggle'].includes(pendingAction) || action !== 'clock') {
+          throw new Error('This pilot tests normal clock-in/out only, not breaks or special requests.');
+        }
+        const intent = emp.status === 'In' ? 'Out' : 'In';
+        const receipt = await recordOwnerClockPilotEvent(emp, intent);
+        const notice = receipt.sync === 'confirmed'
+          ? 'TEST CLOCKING — VERIFIED IN TEST FIRESTORE. Real employee hours were not changed.'
+          : 'TEST CLOCKING — SAVED ON THIS DEVICE. PENDING FIRESTORE SYNC. Real employee hours were not changed.';
+        setPilotClockNotice(notice);
+        setSelectedEmployee(prev => prev?.id === emp.id
+          ? { ...prev, status: intent, isClockedIn: intent === 'In', shiftStartTime: intent === 'In' ? new Date().toISOString() : null }
+          : prev);
+        setLastClockResult(intent);
+        setView('success_screen');
+        setPersonalPinInput('');
+        setSupervisorApprovalPinInput('');
+        // Pilot confirmation remains visible until the tester deliberately
+        // returns to the dashboard. Do not silently hide a pending sync status.
+      } catch(error) {
+        const msg=error instanceof Error ? error.message : 'Local clocking could not be saved.';
+        console.error('[CLOCKING PILOT SAVE FAILED]',error);
+        alert('TEST CLOCKING NOT RECORDED: '+msg);
+        setView('dashboard');
+        setSelectedEmployee(null);
+        setPilotClockEmployeeId(null);
+        setPilotClockNotice(null);
+      } finally {
+        pilotClockBusyRef.current = false;
+      }
+      return;
+    }
+
+    if (clockSaveInFlight.current) return;
+    clockSaveInFlight.current = true;
     try {
+      // Keep Clocking writes from local and preview hosts on isolated Firebase.
+      const host = typeof window !== 'undefined' ? window.location.hostname : '';
+      const isTestHost = host === 'localhost' || host === '127.0.0.1' || host.includes('deploy-preview-') || host.includes('branch-');
+      if (isTestHost && firebaseConfig.projectId === 'timbersmithapp') {
+        throw new Error('Test and preview clocking is blocked from production employee records.');
+      }
       const clockTime = new Date();
       let newStatus: 'In' | 'Out' | 'Break' | 'Archived';
       let actionMsg;
@@ -1859,16 +2060,21 @@ TS Joinery Kanban System`
       let staleShiftRecordToArchive: ShiftRecord | null = null;
 
       // 1. Determine Intent
-      if (pendingAction === 'time_off_out') {
-        newStatus = 'Break';
-        actionMsg = `Time off logged: ${timeOffReason}`;
-      } else if (pendingAction === 'time_off_in') {
+      if (returningFromBreak) {
+        if (emp.status !== 'Break' || !Number.isFinite(Date.parse(emp.shiftStartTime || ''))) {
+          throw new Error('A valid shift on break is required.');
+        }
         newStatus = 'In';
-        actionMsg = `Returned to work.`;
-      } else if (forcedIntent) {
-        newStatus = forcedIntent;
-        actionMsg = newStatus === 'In' ? `You have clocked in.` : newStatus === 'Out' ? `You have clocked out.` : `Time off logged.`;
+        actionMsg = 'Returned to work.';
+      } else if (action === 'start_break') {
+        if (emp.status !== 'In' || !timeOffReason.trim() ||
+            !Number.isFinite(Date.parse(emp.shiftStartTime || ''))) {
+          throw new Error('A valid open shift and a reason are required to start a break.');
+        }
+        newStatus = 'Break';
+        actionMsg = 'Break approved: ' + timeOffReason;
       } else {
+        if (emp.status === 'Break') throw new Error('Return from break before clocking out.');
         // Automatic state resolution with Stale Open Shift Check
         if (emp.status === 'In') {
           if (emp.shiftStartTime) {
@@ -1916,21 +2122,9 @@ TS Joinery Kanban System`
         }
       }
       
-      console.log('[Clocking Debug] Attendance record found for:', emp.name, 'Current status:', emp.status, 'Forced intent:', forcedIntent, 'New calculated status:', newStatus, 'Stale recovery:', isStaleRecoveryAction);
+      console.log('[Clocking Debug] Attendance record found for:', emp.name, 'Current status:', emp.status, 'New calculated status:', newStatus, 'Stale recovery:', isStaleRecoveryAction);
       
-      setLastClockResult(newStatus);
-      setView('success_screen'); 
-      setPersonalPinInput('');
-      setSupervisorApprovalPinInput('');
-
-      if (newStatus === 'In') {
-        handleClockInSuccess(emp.name || 'Artisan');
-      } else if (newStatus === 'Out') {
-        handleClockOutSuccess(emp.name || 'Artisan');
-      } else {
-        announce(actionMsg);
-      }
-      auditLogger.log('CLOCK_EVENT', emp.name || 'Unknown Artisan', actionMsg);
+      if (!isCloudLive) throw new Error('Cloud connection unavailable. Clocking NOT saved.');
 
       let updateData: Partial<Employee> = { status: newStatus, lastClock: clockTime.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) };
 
@@ -1947,21 +2141,17 @@ TS Joinery Kanban System`
         updateData.breaks = breaks;
       } else if (newStatus === 'In') {
         updateData.currentBreakReason = null;
-        if (pendingAction === 'time_off_in') {
+        if (returningFromBreak) {
           const breaks = [...(emp.breaks || [])];
-          if (breaks.length > 0) {
-            const lastBreakIdx = breaks.map(b => b.returnedAt).lastIndexOf(null);
-            if (lastBreakIdx > -1) {
-              breaks[lastBreakIdx] = { ...breaks[lastBreakIdx], returnedAt: clockTime.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) };
-            } else {
-              breaks[breaks.length - 1] = { ...breaks[breaks.length - 1], returnedAt: clockTime.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) };
-            }
+          const latest = breaks.at(-1);
+          if (!latest || latest.returnedAt !== null) {
+            throw new Error('Open break record could not be matched.');
           }
+          breaks[breaks.length - 1] = { ...latest, returnedAt: updateData.lastClock! };
           updateData.breaks = breaks;
+        } else {
+          updateData.shiftStartTime = clockTime.toISOString();
         }
-
-        // Handle starting new shift
-        updateData.shiftStartTime = clockTime.toISOString();
 
         // If this clock-in was recovering from a stale open shift, append the isolated stale record to shifts
         if (isStaleRecoveryAction && staleShiftRecordToArchive) {
@@ -2016,26 +2206,65 @@ TS Joinery Kanban System`
         updateData.shiftStartTime = null;
       }
 
-      setEmployees(prev => prev.map(e => e.id === emp.id ? { ...emp, ...updateData } : e));
-      console.log('[Clocking Debug] Local state refreshed for employee:', emp.id, 'New Status:', newStatus);
-      
-      setTimeout(() => { 
-        setView('dashboard'); 
-        setSelectedEmployee(null); 
-        setScanComplete(false); 
-        setPendingAction('normal'); 
-        setTimeOffReason('');
-        setLastClockResult(null); 
-        console.log('[Clocking Debug] UI refreshed back to dashboard/terminal');
-      }, 3500);
-      
-      if (isCloudLive) {
-        console.log('[Clocking Debug] Firestore update started for employee:', emp.id);
-        await db.collection('artifacts').doc(APP_ID_PATH).collection('public').doc('data').collection('employees').doc(emp.id).update(updateData); 
-        console.log('[Clocking Debug] Firestore update successful');
+      // Transaction prevents stale terminal state from overwriting newer clock records.
+      // A duplicate submission based on the same employee snapshot is rejected.
+      const employeeRef = db.collection('artifacts').doc(APP_ID_PATH)
+        .collection('public').doc('data').collection('employees').doc(emp.id);
+      await db.runTransaction(async transaction => {
+        const currentSnapshot = await transaction.get(employeeRef);
+        if (!currentSnapshot.exists) {
+          throw new Error('Employee record missing. Clocking NOT saved.');
+        }
+        const current = currentSnapshot.data() as Employee;
+        if (current.isArchived === true || current.status === 'Archived') {
+          throw new Error('Archived employee cannot clock.');
+        }
+        if (
+          current.status !== emp.status ||
+          (current.shiftStartTime || null) !== (emp.shiftStartTime || null) ||
+          Object.keys(updateData).some(field => {
+            const key = field as keyof Employee;
+            return JSON.stringify(current[key] ?? null) !== JSON.stringify(emp[key] ?? null);
+          })
+        ) {
+          throw new Error('Clocking state changed. Refresh before trying again.');
+        }
+        transaction.update(employeeRef, updateData);
+      });
+      setEmployees(prev => prev.map(e => e.id === emp.id ? { ...e, ...updateData } : e));
+      setLastClockResult(returningFromBreak ? 'Return' : newStatus);
+      setView('success_screen');
+      setPersonalPinInput('');
+      setSupervisorApprovalPinInput('');
+
+      if (returningFromBreak) {
+        announce(actionMsg);
+      } else if (newStatus === 'In') {
+        handleClockInSuccess(emp.name || 'Artisan');
+      } else if (newStatus === 'Out') {
+        handleClockOutSuccess(emp.name || 'Artisan');
+      } else {
+        announce(actionMsg);
       }
+      auditLogger.log('CLOCK_EVENT', emp.name || 'Unknown Artisan', actionMsg);
+
+      clearTimeout(clockConfirmationTimer.current);
+      clockConfirmationTimer.current = setTimeout(() => {
+        setView('dashboard');
+        setSelectedEmployee(null);
+        setPendingAction('normal');
+        setTimeOffReason('');
+        setLastClockResult(null);
+      }, 3500);
     } catch(e) {
-      console.error("Crash prevented in processClockEvent:", e);
+      console.error('[CLOCKING SAVE FAILED]', e);
+      announce('Clocking NOT saved. Please inform your supervisor.');
+      alert('CLOCKING NOT SAVED. Please inform your supervisor.');
+      setView('dashboard');
+      setSelectedEmployee(null);
+      setPendingAction('normal');
+    } finally {
+      clockSaveInFlight.current = false;
     }
   };
 
@@ -2299,10 +2528,10 @@ TS Joinery Kanban System`
 
               <button 
                 type="submit" 
-                disabled={isUsersLoading && (!activeUsers || activeUsers.length === 0)}
+                disabled={!MANAGED_AUTH && isUsersLoading && (!activeUsers || activeUsers.length === 0)}
                 className="w-full py-4 bg-[#ff8c00] hover:bg-[#e07b00] disabled:opacity-60 disabled:cursor-not-allowed active:scale-[0.98] text-white rounded-2xl font-black uppercase text-xs tracking-widest shadow-xl transition-all min-h-[48px]"
               >
-                {isUsersLoading && (!activeUsers || activeUsers.length === 0) ? 'Loading Accounts...' : 'Authenticate Login'}
+                {!MANAGED_AUTH && isUsersLoading && (!activeUsers || activeUsers.length === 0) ? 'Loading Accounts...' : 'Authenticate Login'}
               </button>
             </form>
 
@@ -2319,6 +2548,7 @@ TS Joinery Kanban System`
           setView={setView}
           onSignOut={() => {
             authManager.clearSession();
+            void signOutFirebasePilot();
             setCurrentUser(null);
             setAppMode('clocking_terminal');
             setIsLocked(true);
@@ -2688,7 +2918,8 @@ TS Joinery Kanban System`
                   </button>
                 ) : (
                   <button 
-                    onClick={() => { authManager.clearSession(); setIsLocked(true); setAppMode('employee'); setCurrentUser(null); }} 
+                    onClick={() => { authManager.clearSession();
+            void signOutFirebasePilot(); setIsLocked(true); setAppMode('employee'); setCurrentUser(null); }}
                     className="w-full py-3.5 xl:py-4 bg-red-600/10 border border-red-500/30 hover:bg-red-600/20 rounded-2xl text-xs font-black uppercase tracking-widest text-red-500 transition-all flex items-center justify-center space-x-3 font-sans"
                   >
                     <Icon name="unlock" size={16} />
@@ -2846,6 +3077,13 @@ TS Joinery Kanban System`
                   />
                 )}
 
+                {appMode === 'admin' && view === 'dashboard' && !isLocked && isClockPilotLocalhost() && (
+                  <>
+                    <OfflineClockingSandbox employees={employees} onLaunchOwnerPilot={launchOwnerClockPilot} />
+                    <SupervisorReviewSandbox />
+                  </>
+                )}
+
                 {appMode === 'admin' && view === 'dashboard' && (
                   <div className="animate-in fade-in duration-500">
                     <div className="flex justify-between items-start mb-8">
@@ -2990,14 +3228,14 @@ TS Joinery Kanban System`
                           </div>
                         )}
 
-                        <button type="submit" disabled={isUsersLoading && (!activeUsers || activeUsers.length === 0)} className="w-full py-5 bg-[#ff8c00] hover:bg-[#e07b00] disabled:opacity-60 disabled:cursor-not-allowed text-white rounded-2xl font-black uppercase text-xs tracking-widest shadow-xl transition-colors mt-8">
-                          {isUsersLoading && (!activeUsers || activeUsers.length === 0) ? 'Loading Accounts...' : (authView === 'login' ? 'Authenticate Login' : 'Request Registry Access')}
+                        <button type="submit" disabled={!MANAGED_AUTH && isUsersLoading && (!activeUsers || activeUsers.length === 0)} className="w-full py-5 bg-[#ff8c00] hover:bg-[#e07b00] disabled:opacity-60 disabled:cursor-not-allowed text-white rounded-2xl font-black uppercase text-xs tracking-widest shadow-xl transition-colors mt-8">
+                          {!MANAGED_AUTH && isUsersLoading && (!activeUsers || activeUsers.length === 0) ? 'Loading Accounts...' : (authView === 'login' ? 'Authenticate Login' : 'Request Registry Access')}
                         </button>
                       </form>
 
                       <div className="mt-8 border-t border-white/5 pt-6 flex justify-between text-[11px] font-bold uppercase text-gray-500 font-sans">
                         {authView === 'login' ? (
-                          <button onClick={() => setAuthView('register')} className="hover:text-white transition-colors">Request Access</button>
+                          (!MANAGED_AUTH && <button onClick={() => setAuthView('register')} className="hover:text-white transition-colors">Request Access</button>)
                         ) : (
                           <button onClick={() => setAuthView('login')} className="hover:text-white transition-colors">Back to Login</button>
                         )}
@@ -3071,6 +3309,11 @@ TS Joinery Kanban System`
               </div>
             </div>
 
+            {pilotClockEmployeeId === selectedEmployee.id && (
+              <p className="text-sm font-black text-amber-300 mt-4 border border-amber-500/30 rounded-xl p-3">
+                LOCALHOST TEST MODE — Your real Clocking record will not be changed.
+              </p>
+            )}
             {actionSubMenu === 'menu' ? (
               /* MAIN EMPLOYEE ACTION MENU */
               <div className="mt-6 space-y-4">
@@ -3091,7 +3334,8 @@ TS Joinery Kanban System`
                   </span>
                 </button>
 
-                {/* Secondary Actions Grid */}
+                {/* Secondary Actions Grid - hidden for isolated Clocking-only pilot */}
+                {pilotClockEmployeeId !== selectedEmployee.id && (
                 <div className="grid grid-cols-2 gap-3">
                   {/* APPLY FOR LEAVE */}
                   <button 
@@ -3112,12 +3356,17 @@ TS Joinery Kanban System`
                   </button>
                 </div>
 
+                )}
                 {/* BREAK OPTION if clocked in or on break */}
-                {(selectedEmployee.status === 'In' || selectedEmployee.status === 'Break') && (
+                {pilotClockEmployeeId !== selectedEmployee.id && (selectedEmployee.status === 'In' || selectedEmployee.status === 'Break') && (
                   <button
                     onClick={() => {
-                      setScanComplete(false);
-                      setView('scanning');
+                      if (selectedEmployee.status === 'Break') {
+                        void processClockEvent(selectedEmployee, 'return');
+                      } else {
+                        setTimeOffReason('');
+                        setView('emp_time_off');
+                      }
                     }}
                     className="w-full p-4 bg-purple-500/10 border border-purple-500/30 hover:bg-purple-500/20 rounded-2xl text-purple-300 transition-all flex items-center justify-center gap-2 active:scale-95"
                   >
@@ -3128,17 +3377,6 @@ TS Joinery Kanban System`
                   </button>
                 )}
 
-                {/* FACIAL CAMERA SCAN OPTION */}
-                <button 
-                  onClick={() => {
-                    setScanComplete(false);
-                    setView('scanning');
-                  }} 
-                  className="w-full p-4 bg-blue-500/10 border border-blue-500/30 hover:bg-blue-500/20 rounded-2xl text-blue-400 transition-all flex items-center justify-center gap-2 active:scale-95"
-                >
-                  <Icon name="camera" size={20} />
-                  <span className="text-xs font-black uppercase tracking-wider">FACIAL SCAN VERIFICATION</span>
-                </button>
 
                 {/* Cancel Button */}
                 <button 
@@ -3160,12 +3398,9 @@ TS Joinery Kanban System`
                 </p>
 
                 {/* Primary Action Button based on Current Status */}
-                {selectedEmployee.status === 'In' || selectedEmployee.isClockedIn ? (
+                {selectedEmployee.status === 'In' ? (
                   <button 
-                    onClick={() => {
-                      setScanComplete(false);
-                      setView('scanning');
-                    }}
+                    onClick={() => void processClockEvent(selectedEmployee)}
                     className="w-full p-6 rounded-3xl text-center border-2 border-red-500/60 bg-red-500/20 hover:bg-red-500/30 text-red-400 hover:text-white shadow-2xl active:scale-95 transition-all flex items-center justify-center gap-4"
                   >
                     <div className="p-3 rounded-2xl bg-red-500/30 text-red-300">
@@ -3177,10 +3412,7 @@ TS Joinery Kanban System`
                   </button>
                 ) : selectedEmployee.status === 'Break' ? (
                   <button 
-                    onClick={() => {
-                      setScanComplete(false);
-                      setView('scanning');
-                    }}
+                    onClick={() => void processClockEvent(selectedEmployee, 'return')}
                     className="w-full p-6 rounded-3xl text-center border-2 border-purple-500/60 bg-purple-500/20 hover:bg-purple-500/30 text-purple-300 hover:text-white shadow-2xl active:scale-95 transition-all flex items-center justify-center gap-4"
                   >
                     <div className="p-3 rounded-2xl bg-purple-500/30 text-purple-200">
@@ -3192,10 +3424,7 @@ TS Joinery Kanban System`
                   </button>
                 ) : (
                   <button 
-                    onClick={() => {
-                      setScanComplete(false);
-                      setView('scanning');
-                    }}
+                    onClick={() => void processClockEvent(selectedEmployee)}
                     className="w-full p-6 rounded-3xl text-center border-2 border-emerald-500/60 bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-400 hover:text-white shadow-2xl active:scale-95 transition-all flex items-center justify-center gap-4"
                   >
                     <div className="p-3 rounded-2xl bg-emerald-500/30 text-emerald-300">
@@ -3207,19 +3436,6 @@ TS Joinery Kanban System`
                   </button>
                 )}
 
-                {/* FACIAL SCAN ALTERNATIVE */}
-                <button 
-                  onClick={() => {
-                    setScanComplete(false);
-                    setView('scanning');
-                  }}
-                  className="w-full p-4 bg-purple-500/10 border border-purple-500/30 hover:bg-purple-500/20 rounded-2xl text-purple-300 transition-all flex items-center justify-center gap-2 active:scale-95"
-                >
-                  <Icon name="camera" size={20} />
-                  <span className="text-xs font-black uppercase tracking-wider">
-                    {selectedEmployee.status === 'In' || selectedEmployee.isClockedIn ? 'FACIAL SCAN CLOCK OUT' : 'FACIAL SCAN CLOCK IN'}
-                  </span>
-                </button>
 
                 {/* Back & Cancel Buttons */}
                 <div className="flex gap-3">
@@ -3242,24 +3458,6 @@ TS Joinery Kanban System`
                 </div>
               </div>
             )}
-          </div>
-        </div>
-      )}
-
-      {/* VIEW SCANNING PROFILE CAMERA PREVIEW */}
-      {view === 'scanning' && selectedEmployee && (
-        <div className="fixed inset-0 z-[200] bg-[#0c0c0c] flex flex-col items-center justify-center animate-in slide-in-from-bottom-20 italic font-sans text-center">
-          <div className="bg-[#151515] p-12 rounded-[5rem] border border-white/10 text-center w-full max-w-lg shadow-[0_50px_100px_rgba(0,0,0,0.8)]">
-            <div className="relative w-80 h-80 mx-auto mb-8 overflow-hidden rounded-[3rem] border border-white/5">
-              <video ref={videoRef} autoPlay playsInline muted className="w-full h-full object-cover" />
-              <div className="absolute inset-0 bg-gradient-to-t from-black/50 to-transparent" />
-              {!scanComplete && <div className="absolute inset-x-0 h-1 bg-emerald-400 shadow-[0_0_20px_theme(colors.emerald.400)]" style={{ animation: 'scan 3s linear infinite' }} />}
-            </div>
-            <h2 className="text-2xl font-black uppercase italic tracking-tighter mb-1 text-white">{scanComplete ? 'Verified' : 'Verifying Identity...'}</h2>
-            <p className="text-gray-500 text-[11px] font-black uppercase mb-8 tracking-widest">{selectedEmployee.name} {selectedEmployee.surname}</p>
-            <div className="w-full bg-black/40 h-4 rounded-full overflow-hidden">
-              <div className={`h-full rounded-full transition-all duration-[3000ms] ease-linear ${scanComplete ? 'w-full bg-emerald-500' : 'w-0 bg-blue-500'}`} />
-            </div>
           </div>
         </div>
       )}
@@ -3432,15 +3630,25 @@ TS Joinery Kanban System`
       {view === 'success_screen' && selectedEmployee && (
         <div className="fixed inset-0 z-[500] bg-black/95 flex flex-col items-center justify-center p-12 text-center animate-in fade-in font-sans">
           <div className={`w-64 h-64 rounded-full border-[15px] p-2 shadow-2xl mb-12 overflow-hidden ${
-            lastClockResult === 'In' || lastClockResult === 'HR_Request' ? 'border-emerald-500 shadow-emerald-500/30' : 
+            lastClockResult === 'In' || lastClockResult === 'Return' || lastClockResult === 'HR_Request' ? 'border-emerald-500 shadow-emerald-500/30' :
             lastClockResult === 'Break' ? 'border-purple-500 shadow-purple-500/30' : 
             'border-red-500 shadow-red-500/30'
           }`}>
             <PhotoAvatar emp={selectedEmployee} size={256} className="border-0 rounded-full shadow-none w-full h-full" />
           </div>
           <h2 className="text-5xl md:text-7xl font-black italic uppercase tracking-tighter text-white mb-4 leading-none">
-            {lastClockResult === 'HR_Request' ? 'REQUEST SUBMITTED' : lastClockResult === 'Archive' ? 'PROFILE ARCHIVED' : 'IDENTITY VERIFIED'}
+            {pilotClockNotice
+              ? (lastClockResult === 'In' ? 'TEST IN SAVED' : 'TEST OUT SAVED')
+              : lastClockResult === 'HR_Request' ? 'REQUEST SUBMITTED'
+              : lastClockResult === 'Break' ? 'BREAK SAVED'
+              : lastClockResult === 'Return' ? 'RETURN TO WORK SAVED'
+              : lastClockResult === 'Archive' ? 'PROFILE ARCHIVED' : 'IDENTITY VERIFIED'}
           </h2>
+          {pilotClockNotice && (
+            <p role="status" className="text-amber-300 font-black uppercase tracking-wider text-sm md:text-base mb-6 max-w-xl">
+              {pilotClockNotice}
+            </p>
+          )}
           {lastClockResult === 'HR_Request' && (
             <p className="text-emerald-400 font-bold uppercase tracking-widest text-base md:text-lg mb-6">
               Request submitted successfully and sent through for approval.
@@ -3449,26 +3657,31 @@ TS Joinery Kanban System`
           <p className="text-3xl font-black text-gray-500 uppercase tracking-widest mb-16">{selectedEmployee.name} {selectedEmployee.surname}</p>
           <button 
             onClick={() => {
+              clearTimeout(clockConfirmationTimer.current);
               setView('dashboard'); 
               setSelectedEmployee(null); 
-              setScanComplete(false); 
               setPendingAction('normal'); 
               setTimeOffReason('');
-              setLastClockResult(null); 
+              setLastClockResult(null);
+              // Clear the opt-in localhost pilot after the tester sees the result.
+              setPilotClockEmployeeId(null);
+              setPilotClockNotice(null);
+              setActionSubMenu('menu');
             }}
             className={`bg-[#151515] w-full max-w-md p-14 rounded-[5rem] text-center border-b-[16px] shadow-2xl active:scale-95 transition-all ${
-              lastClockResult === 'In' || lastClockResult === 'HR_Request' ? 'border-emerald-500 hover:bg-emerald-900/20' : 
+              lastClockResult === 'In' || lastClockResult === 'Return' || lastClockResult === 'HR_Request' ? 'border-emerald-500 hover:bg-emerald-900/20' :
               lastClockResult === 'Break' ? 'border-purple-500 hover:bg-purple-900/20' : 
               'border-red-500 hover:bg-red-900/20'
             }`}
           >
             <p className={`font-mono font-black italic uppercase leading-none tracking-tighter text-6xl md:text-8xl ${
-              lastClockResult === 'In' || lastClockResult === 'HR_Request' ? 'text-emerald-500' : 
+              lastClockResult === 'In' || lastClockResult === 'Return' || lastClockResult === 'HR_Request' ? 'text-emerald-500' :
               lastClockResult === 'Break' ? 'text-purple-500' : 
               'text-red-500'
             }`}>
-              {lastClockResult === 'In' ? 'IN' : lastClockResult === 'Break' ? 'TIME OFF' : lastClockResult === 'HR_Request' ? 'OK' : lastClockResult === 'Archive' ? 'ARCHIVED' : 'OUT'}
+              {lastClockResult === 'In' || lastClockResult === 'Return' ? 'IN' : lastClockResult === 'Break' ? 'TIME OFF' : lastClockResult === 'HR_Request' ? 'OK' : lastClockResult === 'Archive' ? 'ARCHIVED' : 'OUT'}
             </p>
+            {pilotClockNotice && <p className="text-sm uppercase font-black text-white mt-5">Tap to return to test dashboard and verify Firestore</p>}
           </button>
         </div>
       )}
@@ -3689,7 +3902,28 @@ TS Joinery Kanban System`
           canvasRef={canvasRef}
           streamRef={streamRef}
           handleEnrollSubmit={handleEnrollSubmit}
+          onOpenFaceRegistration={FACE_INTEGRATION_PREVIEW && isEditing && editingId && currentUser && !isLocked && permissionService.hasPermission(currentUser, 'Employer Registration', 'Edit') ? () => {
+            const employee = employees.find(item => item.id === editingId && !item.isArchived && item.status !== 'Archived');
+            if (employee) setFaceRegistrationEmployee(employee);
+          } : undefined}
           setShowEnrollModal={setShowEnrollModal}
+        />
+      )}
+
+      {FACE_INTEGRATION_PREVIEW && !faceRegistrationEmployee && !isLocked && currentUser && (
+        <button type="button" className="fixed bottom-4 right-4 z-[1900] rounded-xl bg-amber-500 p-3 font-bold text-black"
+          onClick={() => { void loadLocalFaceTestEmployee().then(setFaceRegistrationEmployee)
+            .catch(error => alert(error instanceof Error ? error.message : 'Local face test unavailable.')); }}>
+          Local Webcam Test
+        </button>
+      )}
+
+      {FACE_INTEGRATION_PREVIEW && faceRegistrationEmployee && !isLocked && currentUser && (
+        <EmployeeFaceRegistration
+          key={faceRegistrationEmployee.id}
+          employee={faceRegistrationEmployee}
+          mode="manage"
+          onClose={() => setFaceRegistrationEmployee(null)}
         />
       )}
 
@@ -4591,6 +4825,7 @@ TS Joinery Kanban System`
           onClose={() => setShowUserProfileModal(false)}
           onLock={() => {
             authManager.clearSession();
+            void signOutFirebasePilot();
             setIsLocked(true);
             setAppMode('employee');
             setCurrentUser(null);
