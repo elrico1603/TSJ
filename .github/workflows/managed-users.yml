@@ -10,6 +10,7 @@ on:
       - 'src/services/**'
       - 'src/components/RolePermissionHub.tsx'
       - 'scripts/test-*.ts'
+      - 'scripts/audit-firestore-access.mjs'
       - 'tests/managed-users/**'
       - '.github/workflows/managed-users.yml'
       - 'package*.json'
@@ -30,6 +31,10 @@ jobs:
           distribution: temurin
           java-version: '21'
       - run: npm ci --no-audit --no-fund
+      - name: Generate Firestore access inventory (read-only)
+        run: |
+          node scripts/audit-firestore-access.mjs --json > /tmp/firestore-access-inventory.json
+          node -e "const x=require('/tmp/firestore-access-inventory.json'); if(x.operations<1)process.exit(1); console.log('Firestore source evidence:',x.operations,'across',x.files,'files')"
       - run: npm run lint
       - run: npm run test:payroll
       - run: npm run test:clocking
