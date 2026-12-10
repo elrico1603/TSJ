@@ -35,6 +35,12 @@ jobs:
         run: |
           node scripts/audit-firestore-access.mjs --json > /tmp/firestore-access-inventory.json
           node -e "const x=require('/tmp/firestore-access-inventory.json'); if(x.operations<1)process.exit(1); console.log('Firestore source evidence:',x.operations,'across',x.files,'files')"
+      - name: Retain Firestore path inventory for security review
+        uses: actions/upload-artifact@v4
+        with:
+          name: firestore-source-access-inventory
+          path: /tmp/firestore-access-inventory.json
+          retention-days: 7
       - run: npm run lint
       - run: npm run test:payroll
       - run: npm run test:clocking
