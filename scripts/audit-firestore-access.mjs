@@ -11,6 +11,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join, relative, extname } from 'node:path';
 
 const roots = ['src', 'server'];
+const rootFiles = ['server.ts'];
 const extensions = new Set(['.ts', '.tsx', '.js', '.mjs']);
 const firestoreSignals = /(?:\b(?:db|database|firestore|firestoreDb|getServerFirestore|getFirestore)\b|from\s*['"][^'"]*firebase|\.collection\s*\(|\.doc\s*\()/i;
 const methodPattern = /\.\s*(collection|doc|onSnapshot|get|set|add|update|delete|batch|runTransaction|writeBatch|where|orderBy|limit|onSnapshot)\s*\(/g;
@@ -47,6 +48,10 @@ export function scanSource(filename, source, client) {
   return evidence;
 }
 const all=[];
+for(const file of rootFiles) {
+  const source=readFileSync(file,'utf8');
+  all.push(...scanSource(file,source,false));
+}
 for(const root of roots) {
   for(const path of listSources(root)) {
     const source=readFileSync(path,'utf8');
