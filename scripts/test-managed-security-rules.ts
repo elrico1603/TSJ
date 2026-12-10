@@ -56,10 +56,35 @@ async function main() {
   pass('Anonymous cannot read notification inbox');
   await db.doc('artifacts/timbersmith-terminal-v1/public/data/employees/worker-emulator')
     .set({branchId:'BR-001',name:'Test Worker',shifts:[]});
+  // Seed representative legacy module data through the Admin SDK (emulator only).
+  // The live legacy browser still uses these direct paths; production cutover
+  // must provide protected API routes before applying default-deny rules.
+  const legacyCollections = [
+    'artifacts/timbersmith-terminal-v1/public/notifications/items',
+    'artifacts/timbersmith-terminal-v1/public/leave_requests/items',
+    'artifacts/timbersmith-terminal-v1/public/data/inventory',
+    'artifacts/timbersmith-terminal-v1/public/data/inventory_history',
+    'artifacts/timbersmith-terminal-v1/public/data/kanbanCards'
+  ];
+  for (const path of legacyCollections) {
+    await db.collection(path).doc('security-probe').set({testOnly:true});
+  }
+  for (const path of legacyCollections) {
+    await denied(getDocFromServer(doc(guest.d,path+'/security-probe')));
+    await denied(getDocsFromServer(collection(guest.d,path)));
+    await denied(setDoc(doc(guest.d,path+'/anonymous-write'),{testOnly:true}));
+  }
+  pass('Anonymous legacy notification, leave, inventory and Kanban access denied');
   const limited=await session(userEmail);
   assert.equal((await getDocFromServer(doc(limited.d,'authUserLinks/'+uid))).exists(),true);
   assert.equal((await getDocFromServer(doc(limited.d,profiles+'/limited-rules'))).exists(),true);
   pass('Linked user can read own identity and profile');
+  for (const path of legacyCollections) {
+    await denied(getDocFromServer(doc(limited.d,path+'/security-probe')));
+    await denied(getDocsFromServer(collection(limited.d,path)));
+    await denied(setDoc(doc(limited.d,path+'/limited-write'),{testOnly:true}));
+  }
+  pass('Managed employee cannot bypass server-controlled legacy module access');
   await denied(getDocFromServer(doc(limited.d,'artifacts/timbersmith-terminal-v1/public/data/employees/worker-emulator')));
   pass('Client cannot bypass secure Clocking backend to read employee credentials');
   assert.equal((await getDocsFromServer(collection(limited.d,inbox+'/limited-rules/notifications'))).size,1);
@@ -86,6 +111,10 @@ async function main() {
   await denied(setDoc(doc(manager.d,policies+'/LOW_STOCK'),{enabled:false},{merge:true}));
   await denied(setDoc(doc(manager.d,profiles+'/limited-rules'),{active:false},{merge:true}));
   pass('Even admin client writes require protected backend');
+  for (const path of legacyCollections) {
+    await denied(setDoc(doc(manager.d,path+'/admin-write'),{testOnly:true}));
+  }
+  pass('Even managed admin cannot write directly to legacy module collections');
   await db.doc('authUserLinks/'+uid).update({active:false});
   await denied(getDocFromServer(doc(limited.d,profiles+'/limited-rules')));
   pass('Suspension revokes access on existing client token');
@@ -96,7 +125,7 @@ async function main() {
   await db.doc(profiles+'/limited-rules').update({firebaseUid:uid,isApproved:false});
   await denied(getDocFromServer(doc(limited.d,profiles+'/limited-rules')));
   pass('Unapproved profile denied');
-  console.log(n+'/16 SECURITY RULES TESTS PASSED');
+  console.log(n+' SECURITY RULES TESTS PASSED');
 }
 main().catch(e=>{console.error(e);process.exitCode=1;}).finally(async()=>{
   for(const c of clients){
