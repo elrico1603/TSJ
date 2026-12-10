@@ -11,6 +11,7 @@ on:
       - 'src/components/RolePermissionHub.tsx'
       - 'scripts/test-*.ts'
       - 'scripts/audit-firestore-access.mjs'
+      - 'scripts/check-firestore-rule-safety.mjs'
       - 'tests/managed-users/**'
       - '.github/workflows/managed-users.yml'
       - 'package*.json'
@@ -31,6 +32,8 @@ jobs:
           distribution: temurin
           java-version: '21'
       - run: npm ci --no-audit --no-fund
+      - name: Reject permissive or non-default-deny Firestore rule files
+        run: node scripts/check-firestore-rule-safety.mjs
       - name: Generate Firestore access inventory (read-only)
         run: |
           node scripts/audit-firestore-access.mjs --json > /tmp/firestore-access-inventory.json
