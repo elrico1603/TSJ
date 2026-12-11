@@ -2,6 +2,7 @@ import { getDailyCombinedRecords, formatPayrollTime as formatTime } from './util
 import React, { useState, useEffect, useRef, Fragment, useCallback } from 'react';
 import { db, auth, APP_ID_PATH, APP_MOBILE_LINK, firebaseConfig, MANAGED_FIREBASE_ENABLED } from './firebase';
 import { managedEmployeeMutation, managedEmployeeEditDetail } from './services/managedEmployeeClient';
+import { submitManagedClockingEvent } from './services/managedClockingClient';
 import {
   FIREBASE_LOGIN_PILOT,
   authenticateFirebasePilot,
@@ -2224,6 +2225,18 @@ TS Joinery Kanban System`
       // A duplicate submission based on the same employee snapshot is rejected.
       const employeeRef = db.collection('artifacts').doc(APP_ID_PATH)
         .collection('public').doc('data').collection('employees').doc(emp.id);
+      if (MANAGED_FIREBASE_ENABLED) {
+        // The managed identity must use the protected backend. Never fall back
+        // to a direct Firestore write when the cutover has not been approved.
+        await submitManagedClockingEvent({
+          eventId: crypto.randomUUID(),
+          employeeId: emp.id,
+          personalPin: personalPinInput,
+          expectedStatus: emp.status as 'In'|'Out'|'Break',
+          expectedShiftCount: (emp.shifts || []).length,
+          update: updateData
+        });
+      } else {
       await db.runTransaction(async transaction => {
         const currentSnapshot = await transaction.get(employeeRef);
         if (!currentSnapshot.exists) {
@@ -2245,6 +2258,7 @@ TS Joinery Kanban System`
         }
         transaction.update(employeeRef, updateData);
       });
+      }
       setEmployees(prev => prev.map(e => e.id === emp.id ? { ...e, ...updateData } : e));
       setLastClockResult(returningFromBreak ? 'Return' : newStatus);
       setView('success_screen');
