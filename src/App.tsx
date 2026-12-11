@@ -1522,7 +1522,7 @@ TS Joinery Kanban System`
     // In the isolated owner-profile pilot, enforce the exact existing PIN.
     // Legacy production authentication remains unchanged until separately reviewed.
     const isValid = MANAGED_FIREBASE_ENABLED
-      ? /^[0-9]{4}$/.test(pinStr) // Server verifies actual PIN at event commit.
+      ? false // Fail closed until the secured PIN verification client is integrated.
       : isPilotPin
         ? Boolean(expectedCode && String(pinStr) === String(expectedCode))
         : Boolean(
