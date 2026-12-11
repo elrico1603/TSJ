@@ -90,7 +90,7 @@ export function createManagedLeaveRouter(deps:LeaveDeps={}):Router{
       const x=req.body||{};
       if(!id(x.employeeId)||!types.has(x.leaveType)||
         typeof x.reason!=='string'||x.reason.length>2000||
-        typeof x.attachmentName!=='undefined'&&
+        x.attachmentName!==undefined&&x.attachmentName!==null&&
           (typeof x.attachmentName!=='string'||x.attachmentName.length>200)||
         managedWorkingDays(x.startDate,x.endDate)<0)throw Error('BAD_INPUT');
       const a=await access(req,'Create');
