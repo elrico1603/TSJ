@@ -51,6 +51,7 @@ try {
   const worker=await seed('leave-worker','BR-001',{'Leave Management':{View:'allow',Create:'allow'}});
   const manager=await seed('leave-manager','BR-001',{'Leave Management':{View:'allow',Approve:'allow',Delete:'allow'}});
   const other=await seed('leave-other','BR-002',{'Leave Management':{View:'allow',Create:'allow',Approve:'allow'}});
+  const colleague=await seed('leave-colleague','BR-001',{'Leave Management':{View:'allow'}});
   const employees=db.collection(ROOT+'/data/employees');
   await employees.doc('EMP-001').set({id:'EMP-001',name:'Test',surname:'Worker',role:'Artisan',firebaseUid:worker.uid,branchId:'BR-001'});
   await employees.doc('EMP-002').set({id:'EMP-002',name:'Other',surname:'Worker',role:'Artisan',firebaseUid:other.uid,branchId:'BR-002'});
@@ -73,6 +74,8 @@ try {
   const managerList=await send('GET','/',manager.token);
   assert.equal(managerList.status,200);
   assert.equal(managerList.data.requests.length,1);
+  assert.equal((await send('GET','/',worker.token)).data.requests.length,1);
+  assert.equal((await send('GET','/',colleague.token)).data.requests.length,0);
   assert.equal((await send('GET','/',other.token)).data.requests.length,0);
   assert.equal((await send('POST','/'+id+'/status',worker.token,{status:'Approved'})).status,403);
   assert.equal((await send('POST','/'+id+'/status',other.token,{status:'Approved'})).status,403);
