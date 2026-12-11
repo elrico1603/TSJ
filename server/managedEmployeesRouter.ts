@@ -5,7 +5,7 @@
  */
 import {Router,type Request,type Response} from 'express';
 import {randomUUID} from 'node:crypto';
-import type {Firestore} from 'firebase-admin/firestore';
+import type {Firestore,Transaction,DocumentReference} from 'firebase-admin/firestore';
 import {getServerFirestore,isolatedFirebase} from './firebaseAdmin';
 import {firebaseIdentityService,type ResolvedIdentity} from './firebaseIdentityService';
 
@@ -134,6 +134,15 @@ export function createManagedEmployeesRouter(deps:EmployeeDeps={}):Router{
        (data?.branchId&&data.branchId!==branchId))throw Error('FORBIDDEN');
     return {ref:record.ref,assignment:assignment.ref};
   }
+  async function confirmScope(tx:Transaction,ref:DocumentReference,assignment:DocumentReference,
+    employeeId:string,branchId:string){
+    const [snap,linked]=await Promise.all([tx.get(ref),tx.get(assignment)]);
+    const a=linked.data();
+    if(!snap.exists)throw Error('NOT_FOUND');
+    if(a?.active!==true||a.employeeId!==employeeId||a.branchId!==branchId||
+       (snap.data()?.branchId&&snap.data()?.branchId!==branchId))throw Error('FORBIDDEN');
+    return snap;
+  }
   router.post('/',async(req,res)=>{
     try{
       const {db,branchId,profileId}=await actor(req,'Create');
@@ -144,8 +153,10 @@ export function createManagedEmployeesRouter(deps:EmployeeDeps={}):Router{
       const ref=db.collection(EMPLOYEES).doc(employeeId);
       const assignment=db.collection(ASSIGNMENTS).doc(employeeId);
       await db.runTransaction(async tx=>{
-        const [e,a]=await Promise.all([tx.get(ref),tx.get(assignment)]);
+        const [e,a,branchSnap]=await Promise.all([
+          tx.get(ref),tx.get(assignment),tx.get(db.collection('branches').doc(branchId))]);
         if(e.exists||a.exists)throw Error('CONFLICT');
+        if(!branchSnap.exists||branchSnap.data()?.status!=='active')throw Error('FORBIDDEN');
         tx.create(ref,{...profile,id:employeeId,branchId,
           role:'Artisan',status:'Out',isArchived:false,
           todayHours:0,yesterdayHours:0,weeklyHours:0,monthlyHours:0,
@@ -164,10 +175,10 @@ export function createManagedEmployeesRouter(deps:EmployeeDeps={}):Router{
       // Personal codes and existing clock PINs are managed separately; ordinary
       // profile edits cannot silently rotate Clocking credentials.
       delete profile.personalCode;
-      const {ref}=await verifiedEmployee(db,branchId,req.params.employeeId);
+      const {ref,assignment}=await verifiedEmployee(db,branchId,req.params.employeeId);
       await db.runTransaction(async tx=>{
-        const snap=await tx.get(ref);
-        if(!snap.exists||snap.data()?.isArchived===true)throw Error('CONFLICT');
+        const snap=await confirmScope(tx,ref,assignment,req.params.employeeId,branchId);
+        if(snap.data()?.isArchived===true)throw Error('CONFLICT');
         tx.update(ref,profile);
       });
       return res.json({success:true,id:req.params.employeeId});
@@ -179,10 +190,10 @@ export function createManagedEmployeesRouter(deps:EmployeeDeps={}):Router{
       const employeeId=req.params.employeeId;
       if(!id(employeeId)||typeof req.body?.reason!=='string'||
          !req.body.reason.trim()||req.body.reason.length>500)throw Error('BAD_INPUT');
-      const {ref}=await verifiedEmployee(db,branchId,employeeId);
+      const {ref,assignment}=await verifiedEmployee(db,branchId,employeeId);
       await db.runTransaction(async tx=>{
-        const snap=await tx.get(ref);
-        if(!snap.exists||snap.data()?.isArchived===true||
+        const snap=await confirmScope(tx,ref,assignment,employeeId,branchId);
+        if(snap.data()?.isArchived===true||
            snap.data()?.isClockedIn===true||['In','Break'].includes(snap.data()?.status))
            throw Error('CONFLICT');
         // Archive state only. Never rewrite attendance, PINs or payroll fields.
@@ -197,10 +208,10 @@ export function createManagedEmployeesRouter(deps:EmployeeDeps={}):Router{
     try{
       const {db,branchId}=await actor(req,'Edit','Archive Profiles');
       if(!id(req.params.employeeId))throw Error('BAD_INPUT');
-      const {ref}=await verifiedEmployee(db,branchId,req.params.employeeId);
+      const {ref,assignment}=await verifiedEmployee(db,branchId,req.params.employeeId);
       await db.runTransaction(async tx=>{
-        const snap=await tx.get(ref);
-        if(!snap.exists||snap.data()?.isArchived!==true)throw Error('CONFLICT');
+        const snap=await confirmScope(tx,ref,assignment,req.params.employeeId,branchId);
+        if(snap.data()?.isArchived!==true)throw Error('CONFLICT');
         tx.update(ref,{isArchived:false,status:'Out',archiveReason:null,archiveDate:null});
       });
       return res.json({success:true,id:req.params.employeeId});
