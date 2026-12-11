@@ -143,6 +143,9 @@ export function createManagedEmployeesRouter(deps:EmployeeDeps={}):Router{
       const {db,branchId}=await actor(req,'Edit');
       if(!id(req.params.employeeId))throw Error('BAD_INPUT');
       const profile=validatedProfile(req.body?.profile);
+      // Personal codes and existing clock PINs are managed separately; ordinary
+      // profile edits cannot silently rotate Clocking credentials.
+      delete profile.personalCode;
       const {ref}=await verifiedEmployee(db,branchId,req.params.employeeId);
       await db.runTransaction(async tx=>{
         const snap=await tx.get(ref);
@@ -161,7 +164,9 @@ export function createManagedEmployeesRouter(deps:EmployeeDeps={}):Router{
       const {ref}=await verifiedEmployee(db,branchId,employeeId);
       await db.runTransaction(async tx=>{
         const snap=await tx.get(ref);
-        if(!snap.exists||snap.data()?.isArchived===true)throw Error('CONFLICT');
+        if(!snap.exists||snap.data()?.isArchived===true||
+           snap.data()?.isClockedIn===true||['In','Break'].includes(snap.data()?.status))
+           throw Error('CONFLICT');
         // Archive state only. Never rewrite attendance, PINs or payroll fields.
         tx.update(ref,{isArchived:true,status:'Archived',
           archiveReason:req.body.reason,archiveDate:new Date().toISOString().slice(0,10),
