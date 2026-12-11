@@ -38,7 +38,10 @@ try {
     }
   }
   const counts={
-    firebaseAccounts:0,disabledAccounts:0,anonymousOrUnknownAccounts:0,
+    firebaseAccounts:0,disabledAccounts:0,
+    emailAccounts:0,noEmailAccounts:0,phoneNumberAccounts:0,
+    emailWithoutProviderData:0,noEmailWithoutProviderData:0,
+    noEmailWithProviderData:0,multiProviderAccounts:0,
     linkedAccounts:0,missingIdentityLinks:0,invalidIdentityLinks:0,
     uniqueLegacyProfileUidMatches:0,uniqueLegacyProfileEmailMatches:0,
     ambiguousLegacyProfileMatches:0,noLegacyProfileMatch:0,
@@ -54,7 +57,12 @@ try {
     for(const u of page.users){
       counts.firebaseAccounts++;
       if(u.disabled)counts.disabledAccounts++;
-      if(!u.email && !u.providerData.length)counts.anonymousOrUnknownAccounts++;
+      if(u.email)counts.emailAccounts++;else counts.noEmailAccounts++;
+      if(u.phoneNumber)counts.phoneNumberAccounts++;
+      if(u.providerData.length>1)counts.multiProviderAccounts++;
+      if(u.email && !u.providerData.length)counts.emailWithoutProviderData++;
+      if(!u.email && !u.providerData.length)counts.noEmailWithoutProviderData++;
+      if(!u.email && u.providerData.length)counts.noEmailWithProviderData++;
       const providers=u.providerData.map(x=>provider(x.providerId));
       for(const p of new Set(providers.length?providers:['none-listed']))
         bump(authProviderCounts,p);
@@ -93,6 +101,7 @@ try {
     warnings:[
       'Profile matches are only candidate evidence; never automatic approval.',
       'No role, branch, account type, or permissions are assigned by this script.',
+      'No email and no providerData are NOT proof of anonymous or kiosk identity.',
       'Kiosk identities and remaining browser Firestore paths need separate review.'
     ]
   },null,2));
