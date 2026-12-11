@@ -11,6 +11,7 @@ import {firebaseIdentityService,type ResolvedIdentity} from './firebaseIdentityS
 
 const LEAVES='artifacts/timbersmith-terminal-v1/public/leave_requests/items';
 const EMPLOYEES='artifacts/timbersmith-terminal-v1/public/data/employees';
+const ASSIGNMENTS='artifacts/timbersmith-terminal-v1/private/clocking/employee_branches';
 const id=(v:unknown):v is string=>typeof v==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(v);
 const allowed=(v:unknown)=>v==='allow'||v===true;
 const types=new Set(['Annual Leave','Sick Leave','Family Responsibility','Maternity / Paternity','Unpaid Leave','Study Leave']);
@@ -51,9 +52,17 @@ export function createManagedLeaveRouter(deps:LeaveDeps={}):Router{
     return {db,identity,branchId:o.branchId};
   }
   async function verifyEmployee(a:Access,employeeId:string){
-    const snap=await a.db.collection(EMPLOYEES).doc(employeeId).get();
-    const employee=snap.data();
-    if(!snap.exists||employee?.branchId!==a.branchId)throw Error('FORBIDDEN');
+    const [snap,assignment]=await Promise.all([
+      a.db.collection(EMPLOYEES).doc(employeeId).get(),
+      a.db.collection(ASSIGNMENTS).doc(employeeId).get()
+    ]);
+    const employee=snap.data(),link=assignment.data();
+    // Existing employee records may not contain branchId. Require verified
+    // canonical assignment instead of mutating legacy employee records.
+    if(!snap.exists||link?.active!==true||link.employeeId!==employeeId||
+       link.branchId!==a.branchId||
+       (employee?.branchId && employee.branchId!==a.branchId))
+      throw Error('FORBIDDEN');
     return employee!;
   }
   async function ownedLeave(a:Access,leaveId:string){
@@ -77,9 +86,11 @@ export function createManagedLeaveRouter(deps:LeaveDeps={}):Router{
       const a=await access(req,'View');
       const docs=await a.db.collection(LEAVES).limit(500).get();
       const ids=[...new Set(docs.docs.map(d=>d.data().employeeId).filter(id))];
-      const refs=ids.map(x=>a.db.collection(EMPLOYEES).doc(x));
-      const employees=refs.length?await a.db.getAll(...refs):[];
-      const branches=new Map(ids.map((x,i)=>[x,employees[i]?.data()?.branchId]));
+      const refs=ids.map(x=>a.db.collection(ASSIGNMENTS).doc(x));
+      const assignments=refs.length?await a.db.getAll(...refs):[];
+      const branches=new Map(ids.map((x,i)=>[x,
+        assignments[i]?.data()?.active===true&&assignments[i]?.data()?.employeeId===x
+          ? assignments[i]?.data()?.branchId:null]));
       const records=docs.docs.filter(d=>branches.get(d.data().employeeId)===a.branchId)
         .map(d=>{const {personalCode,attachmentUrl,...safe}=d.data();return {...safe,id:d.id};});
       return res.json({requests:records});
