@@ -1,6 +1,7 @@
 import { getDailyCombinedRecords, formatPayrollTime as formatTime } from './utils/payroll';
 import React, { useState, useEffect, useRef, Fragment, useCallback } from 'react';
-import { db, auth, APP_ID_PATH, APP_MOBILE_LINK, firebaseConfig } from './firebase';
+import { db, auth, APP_ID_PATH, APP_MOBILE_LINK, firebaseConfig, MANAGED_FIREBASE_ENABLED } from './firebase';
+import { managedEmployeeMutation } from './services/managedEmployeeClient';
 import {
   FIREBASE_LOGIN_PILOT,
   authenticateFirebasePilot,
@@ -1961,6 +1962,19 @@ TS Joinery Kanban System`
   };
 
   const processArchive = async (emp: Employee) => {
+    if(MANAGED_FIREBASE_ENABLED){
+      try{
+        await managedEmployeeMutation('/'+encodeURIComponent(emp.id)+'/archive',{reason:archiveReason});
+        const archiveDate=getLocalDateString(new Date());
+        setEmployees(prev=>prev.map(e=>e.id===emp.id?{...e,isArchived:true,status:'Archived',archiveReason,archiveDate}:e));
+        setArchiveReason('');setSelectedEmployee(null);setView('dashboard');
+        announce('Employee archived and confirmed by secure backend.');
+      }catch(error){
+        console.error('Protected employee archive rejected:',error);
+        alert('EMPLOYEE NOT ARCHIVED: '+(error instanceof Error?error.message:'Secure save failed.'));
+      }
+      return;
+    }
     try {
       setLastClockResult('Archive');
       setView('success_screen');
@@ -2270,6 +2284,17 @@ TS Joinery Kanban System`
 
   const handleUnarchive = async (emp: Employee) => {
     if (!confirm(`Are you sure you want to unarchive ${emp.name} ${emp.surname}?`)) return;
+    if(MANAGED_FIREBASE_ENABLED){
+      try{
+        await managedEmployeeMutation('/'+encodeURIComponent(emp.id)+'/unarchive',{});
+        setEmployees(prev=>prev.map(e=>e.id===emp.id?{...e,isArchived:false,status:'Out',archiveReason:null,archiveDate:null}:e));
+        announce('Employee unarchived and confirmed by secure backend.');
+      }catch(error){
+        console.error('Protected employee unarchive rejected:',error);
+        alert('EMPLOYEE NOT UNARCHIVED: '+(error instanceof Error?error.message:'Secure save failed.'));
+      }
+      return;
+    }
     try {
       const updatedEmp: Partial<Employee> = { isArchived: false, archiveReason: null, archiveDate: null, status: 'Out' };
       setEmployees(prev => prev.map(e => e.id === emp.id ? { ...emp, ...updatedEmp } : e));
@@ -2312,6 +2337,25 @@ TS Joinery Kanban System`
     };
 
     const fullCommitObject = isEditing ? profileData : { ...profileData, ...defaultOperationalState };
+    if(MANAGED_FIREBASE_ENABLED){
+      try{
+        const editing=isEditing&&Boolean(editingId);
+        const result=await managedEmployeeMutation(editing?'/'+encodeURIComponent(editingId!)+'/profile':'/',{profile:profileData});
+        if(editing){
+          setEmployees(prev=>prev.map(emp=>emp.id===result.id?{...emp,...profileData}:emp));
+        }else{
+          setEmployees(prev=>[...prev,{id:result.id,...profileData,...defaultOperationalState,role:'Artisan'} as Employee]);
+        }
+        setShowEnrollModal(false);setIsEditing(false);setEditingId(null);
+        setEnrollForm({name:'',surname:'',address:'',idNumber:'',taxNumber:'',uifNumber:'',contactNumber:'',personalCode:'',dateStarted:''});
+        setCapturedPhoto(null);
+        announce('Employee details saved and confirmed by secure backend.');
+      }catch(error){
+        console.error('Protected enrollment failed:',error);
+        alert('EMPLOYEE NOT SAVED: '+(error instanceof Error?error.message:'Secure save failed.'));
+      }
+      return;
+    }
 
     if (isEditing && editingId) {
       setEmployees(prev => prev.map(emp => emp.id === editingId ? { ...emp, ...fullCommitObject } : emp));
@@ -2358,6 +2402,10 @@ TS Joinery Kanban System`
 
   const handleDeleteConfirm = async (e: React.FormEvent) => {
     e.preventDefault();
+    if(MANAGED_FIREBASE_ENABLED){
+      alert('Permanent deletion is disabled in managed mode. Use secure employee archive to retain Clocking and Payroll history.');
+      return;
+    }
     if (superPinInput === SUPER_USER_PIN) {
       if (targetDelete) {
         await db.collection('artifacts').doc(APP_ID_PATH).collection('public').doc('data').collection('employees').doc(targetDelete.id).delete();
