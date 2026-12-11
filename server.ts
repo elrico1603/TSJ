@@ -11,6 +11,7 @@ import { serverGemini } from './server/geminiService';
 import { gmailOAuthService, SendPOPayload } from './server/gmailOAuthService';
 import { sessionStore } from './server/sessionStore';
 import { createNotificationDeliveryRouter, notificationDeliveryEnabled } from './server/notificationDelivery';
+import { createGlobalNotificationsRouter, globalNotificationsApiEnabled } from './server/globalNotificationsRouter';
 import { createManagedUserRouter, managedUserApiEnabled } from './server/managedUserRouter';
 import { createClockingRouter, clockingApiEnabled } from './server/managedClockingRouter';
 import { createFaceProfileRouter, faceProfileApiEnabled } from './server/faceProfiles/router';
@@ -70,7 +71,7 @@ async function startServer() {
     if (origin && TRUSTED_ORIGINS.has(origin)) {
       res.setHeader('Access-Control-Allow-Origin', origin);
       res.setHeader('Access-Control-Allow-Credentials', 'true');
-      res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+      res.setHeader('Access-Control-Allow-Methods', 'GET, POST, DELETE, OPTIONS');
       res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Clock-Device-ID');
     }
     if (req.method === 'OPTIONS') {
@@ -92,12 +93,14 @@ async function startServer() {
     process.env.TSJ_ENABLE_CLOCK_TEST_API === 'true';
   if (localOnly) app.use('/api', (req,res,next) => {
     if (req.path === '/health' || req.path.startsWith('/managed-users/') ||
+        (globalNotificationsApiEnabled() && req.path.startsWith('/global-notifications')) ||
         (faceProfileApiEnabled() && req.path.startsWith('/face-profiles/')) ||
         (clockTestApiEnabled && ['/clocking/test-device-status','/clocking/test-replay'].includes(req.path))) return next();
     return res.status(403).json({error:'Local PC test: production integrations are disabled.'});
   });
   // Protected delivery is off until verified identity and database rules are in place.
   if (notificationDeliveryEnabled()) app.use('/api/notifications', createNotificationDeliveryRouter());
+  if (globalNotificationsApiEnabled()) app.use('/api/global-notifications', createGlobalNotificationsRouter());
 
   if (managedUserApiEnabled()) app.use('/api/managed-users', createManagedUserRouter());
   // Strictly opt-in managed Clocking API; the existing production client is unchanged.
