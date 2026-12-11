@@ -32,8 +32,8 @@ for (const file of candidates) {
 }
 if (existsSync(managedCutover)) {
   const normalize=file=>readFileSync(file,'utf8')
-    .replace(/\\/\\*[\\s\\S]*?\\*\\/|\\/\\/[^\\n]*/g,'')
-    .replace(/\\s+/g,'');
+    .replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g,'')
+    .replace(/\s+/g,'');
   if (normalize(managedCutover)!==normalize('tests/managed-users/firestore.emulator.rules')) {
     errors.push('Managed cutover rules differ from emulator-tested rules; synchronize and test first.');
   }
