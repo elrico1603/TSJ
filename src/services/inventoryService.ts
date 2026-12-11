@@ -19,6 +19,24 @@ async function inventoryBackend(path:string,method:'GET'|'POST'='GET',body?:unkn
   return data;
 }
 
+// Persistent retry key: if the network fails after a server commit, repeating
+// the same action reuses the transaction marker instead of double-counting stock.
+async function pendingStockOperation(kind:string,input:unknown){
+  const uid=auth.currentUser?.uid;
+  if(!uid||!globalThis.crypto?.subtle)throw Error('Verified identity and secure browser crypto required.');
+  const bytes=new TextEncoder().encode(JSON.stringify({kind,input}));
+  const hash=await crypto.subtle.digest('SHA-256',bytes);
+  const signature=Array.from(new Uint8Array(hash)).map(b=>b.toString(16).padStart(2,'0')).join('');
+  const key='tsj_inventory_pending_'+uid+'_'+signature;
+  const existing=localStorage.getItem(key);
+  if(existing&&/^[A-Za-z0-9_-]{1,128}$/.test(existing))return {id:existing,key};
+  const id=crypto.randomUUID().replaceAll('-','');
+  // No silent fallback when the stable retry token cannot be stored.
+  localStorage.setItem(key,id);
+  if(localStorage.getItem(key)!==id)throw Error('Stock retry token could not be stored.');
+  return {id,key};
+}
+
 import { InventoryItem, InventoryHistoryItem } from '../types';
 import { notificationService } from './notificationService';
 
@@ -172,12 +190,20 @@ export const inventoryService = {
     if(MANAGED_FIREBASE_ENABLED){
       // A stable operationId must be supplied by the approved receiving UI to
       // survive retries safely; never silently generate one per retry.
-      const operationId=(params as typeof params & {operationId?:string}).operationId;
-      if(!operationId)throw Error('Goods receipt requires a stable operation ID for retry safety.');
+      const pending=await pendingStockOperation('receipt',{
+        requestNumber:params.requestNumber,itemsReceived:params.itemsReceived
+      });
       const result=await inventoryBackend('/receipts','POST',{
-        operationId,requestNumber:params.requestNumber,itemsReceived:params.itemsReceived
+        operationId:pending.id,requestNumber:params.requestNumber,itemsReceived:params.itemsReceived
       });
       if(result.success!==true)throw Error('Inventory receipt was not committed.');
+      localStorage.removeItem(pending.key);
+      try{
+        const fresh=await inventoryBackend('/');
+        if(Array.isArray(fresh.items)){this.saveLocalInventory(fresh.items);notifyInventoryListeners(fresh.items);}
+        const hist=await inventoryBackend('/history');
+        if(Array.isArray(hist.history)){this.saveLocalInventoryHistory(hist.history);notifyHistoryListeners(hist.history);}
+      }catch(err){console.warn('Receipt committed; inventory refresh unavailable.',err);}
       return {updatedProductsCount:result.updatedProductsCount,totalUnitsReceived:result.totalUnitsReceived};
     }
     const currentInventory = this.getLocalInventory();
@@ -351,14 +377,25 @@ export const inventoryService = {
     notes: string;
   }): Promise<void> {
     if(MANAGED_FIREBASE_ENABLED){
-      const extra=params as typeof params & {operationId?:string;expectedQuantity?:number};
-      if(!extra.operationId||!Number.isSafeInteger(extra.expectedQuantity))
-        throw Error('Stock adjustment requires a stable operation ID and confirmed starting quantity.');
+      const current=this.getLocalInventory().find(i=>i.id===params.productId||i.productId===params.productId);
+      if(!current||!Number.isSafeInteger(current.currentQuantity))
+        throw Error('Confirmed stock snapshot required before adjustment.');
+      const expectedQuantity=current.currentQuantity;
+      const pending=await pendingStockOperation('adjust',{
+        productId:current.id,expectedQuantity,newQuantity:params.newQuantity,notes:params.notes
+      });
       const result=await inventoryBackend('/adjustments','POST',{
-        operationId:extra.operationId,productId:params.productId,
-        expectedQuantity:extra.expectedQuantity,newQuantity:params.newQuantity,notes:params.notes
+        operationId:pending.id,productId:current.id,
+        expectedQuantity,newQuantity:params.newQuantity,notes:params.notes
       });
       if(result.success!==true)throw Error('Inventory adjustment was not committed.');
+      localStorage.removeItem(pending.key);
+      try{
+        const fresh=await inventoryBackend('/');
+        if(Array.isArray(fresh.items)){this.saveLocalInventory(fresh.items);notifyInventoryListeners(fresh.items);}
+        const hist=await inventoryBackend('/history');
+        if(Array.isArray(hist.history)){this.saveLocalInventoryHistory(hist.history);notifyHistoryListeners(hist.history);}
+      }catch(err){console.warn('Adjustment committed; inventory refresh unavailable.',err);}
       return;
     }
     const currentInventory = this.getLocalInventory();
