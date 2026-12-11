@@ -5,7 +5,7 @@
  * movement history atomically with idempotency before any managed cutover.
  */
 import {Router,type Request,type Response} from 'express';
-import {randomUUID} from 'node:crypto';
+import {randomUUID,createHash} from 'node:crypto';
 import type {Firestore} from 'firebase-admin/firestore';
 import {getServerFirestore,isolatedFirebase} from './firebaseAdmin';
 import {firebaseIdentityService,type ResolvedIdentity} from './firebaseIdentityService';
@@ -82,13 +82,15 @@ export function createManagedInventoryRouter(deps:InventoryDeps={}):Router{
         return {productId:row.productId as string,quantity:row.quantityReceived as number,
           notes:String(row.notes||'').slice(0,500)};
       });
+      const payloadHash=createHash('sha256').update(JSON.stringify({requestNumber:x.requestNumber,
+        branchId,items:input.slice().sort((a,b)=>a.productId.localeCompare(b.productId))})).digest('hex');
       const marker=db.collection(RECEIPTS).doc(branchId+'_'+x.operationId);
       const refs=input.map(row=>db.collection(INVENTORY).doc(row.productId));
       const historyRefs=input.map(()=>db.collection(HISTORY).doc(randomUUID()));
       const out=await db.runTransaction(async tx=>{
         const prev=await tx.get(marker);
         if(prev.exists){
-          if(prev.data()?.requestNumber!==x.requestNumber||prev.data()?.branchId!==branchId)
+          if(prev.data()?.payloadHash!==payloadHash||prev.data()?.branchId!==branchId)
             throw Error('CONFLICT');
           return {success:true,duplicate:true,updatedProductsCount:prev.data()?.count,
             totalUnitsReceived:prev.data()?.units};
@@ -114,7 +116,7 @@ export function createManagedInventoryRouter(deps:InventoryDeps={}):Router{
             operationId:x.operationId,branchId});
         });
         tx.create(marker,{operationId:x.operationId,branchId,requestNumber:x.requestNumber,
-          count:input.length,units:total,performedBy:profileId,createdAt:now});
+          count:input.length,units:total,payloadHash,performedBy:profileId,createdAt:now});
         return {success:true,duplicate:false,updatedProductsCount:input.length,totalUnitsReceived:total};
       });
       return res.json(out);
@@ -135,7 +137,8 @@ export function createManagedInventoryRouter(deps:InventoryDeps={}):Router{
       const out=await db.runTransaction(async tx=>{
         const previous=await tx.get(marker);
         if(previous.exists){
-          if(previous.data()?.productId!==x.productId||previous.data()?.newQuantity!==x.newQuantity)
+          if(previous.data()?.productId!==x.productId||previous.data()?.newQuantity!==x.newQuantity||
+             previous.data()?.expectedQuantity!==x.expectedQuantity||previous.data()?.notes!==x.notes)
             throw Error('CONFLICT');
           return {success:true,duplicate:true};
         }
@@ -149,7 +152,8 @@ export function createManagedInventoryRouter(deps:InventoryDeps={}):Router{
           quantity:x.newQuantity-x.expectedQuantity,beforeQuantity:x.expectedQuantity,
           afterQuantity:x.newQuantity,timestamp:now,performedBy:profileId,
           notes:x.notes,operationId:x.operationId,branchId});
-        tx.create(marker,{productId:x.productId,newQuantity:x.newQuantity,branchId,
+        tx.create(marker,{productId:x.productId,expectedQuantity:x.expectedQuantity,
+          newQuantity:x.newQuantity,notes:x.notes,branchId,
           performedBy:profileId,createdAt:now});
         return {success:true,duplicate:false};
       });
