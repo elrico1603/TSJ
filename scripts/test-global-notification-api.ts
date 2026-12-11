@@ -74,6 +74,8 @@ const request=async(method:string,path:string,token?:string,body?:unknown)=>{
 try {
   const manager=await userSession('global-manager',{Notifications:{View:'allow',Create:'allow',Edit:'allow',Delete:'allow'}});
   const worker=await userSession('global-worker',{Notifications:{View:'deny',Create:'deny',Edit:'deny',Delete:'deny'}});
+  const intended=await userSession('global-intended',{Notifications:{View:'allow'}});
+  const unrelated=await userSession('global-unrelated',{Notifications:{View:'allow'}});
   assert.equal((await request('GET','/')).status,401);
   assert.equal((await request('GET','/',worker.token)).status,403);
   console.log('PASS: unauthenticated and unprivileged reads denied');
@@ -90,6 +92,17 @@ try {
   assert.equal((await db.collection(records).doc(id).get()).exists,true);
   assert.equal((await request('GET','/',manager.token)).data.notifications.length,1);
   console.log('PASS: manager can create and list validated notifications');
+  const targeted=await request('POST','/',manager.token,{
+    ...notification,title:'Private test alert',targetEmails:[intended.email]
+  });
+  assert.equal(targeted.status,201);
+  assert.equal((await request('GET','/',manager.token)).data.notifications.length,2);
+  assert.equal((await request('GET','/',intended.token)).data.notifications.length,2);
+  const unrelatedView=await request('GET','/',unrelated.token);
+  assert.equal(unrelatedView.status,200);
+  assert.equal(unrelatedView.data.notifications.length,1);
+  assert.equal(unrelatedView.data.notifications[0].title,notification.title);
+  console.log('PASS: server filters targeted notification visibility by authenticated identity');
   assert.equal((await request('POST','/'+id+'/read',worker.token)).status,403);
   assert.equal((await request('DELETE','/'+id,worker.token)).status,403);
   assert.equal((await db.collection(records).doc(id).get()).data()?.isRead,false);
