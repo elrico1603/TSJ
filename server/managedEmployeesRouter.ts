@@ -147,22 +147,29 @@ export function createManagedEmployeesRouter(deps:EmployeeDeps={}):Router{
     try{
       const {db,branchId,profileId}=await actor(req,'Create');
       const profile=validatedProfile(req.body?.profile);
+      const code=String(profile.personalCode||'').trim();
+      if(!/^[A-Za-z0-9_-]{3,16}$/.test(code))throw Error('BAD_INPUT');
       const branch=await db.collection('branches').doc(branchId).get();
       if(!branch.exists||branch.data()?.status!=='active')throw Error('FORBIDDEN');
       const employeeId='EMP-'+randomUUID(),now=new Date().toISOString();
       const ref=db.collection(EMPLOYEES).doc(employeeId);
       const assignment=db.collection(ASSIGNMENTS).doc(employeeId);
+      const codeRef=db.collection('artifacts/timbersmith-terminal-v1/private/clocking/personal_codes').doc(code);
       await db.runTransaction(async tx=>{
-        const [e,a,branchSnap]=await Promise.all([
-          tx.get(ref),tx.get(assignment),tx.get(db.collection('branches').doc(branchId))]);
-        if(e.exists||a.exists)throw Error('CONFLICT');
+        const [e,a,branchSnap,codeSnap,duplicate]=await Promise.all([
+          tx.get(ref),tx.get(assignment),tx.get(db.collection('branches').doc(branchId)),
+          tx.get(codeRef),tx.get(db.collection(EMPLOYEES).where('personalCode','==',code).limit(1))]);
+        if(e.exists||a.exists||codeSnap.exists||!duplicate.empty)throw Error('CONFLICT');
         if(!branchSnap.exists||branchSnap.data()?.status!=='active')throw Error('FORBIDDEN');
-        tx.create(ref,{...profile,id:employeeId,branchId,
+        tx.create(ref,{...profile,personalCode:code,id:employeeId,branchId,
           role:'Artisan',status:'Out',isArchived:false,
           todayHours:0,yesterdayHours:0,weeklyHours:0,monthlyHours:0,
           shifts:[],history:[],breaks:[],createdAt:now,createdBy:profileId});
         tx.create(assignment,{employeeId,branchId,active:true,
           createdAt:now,updatedAt:now,updatedBy:profileId});
+        // Durable uniqueness claim for future enrollments. Existing legacy
+        // personal codes are checked above before any transaction writes.
+        tx.create(codeRef,{employeeId,createdAt:now});
       });
       return res.status(201).json({success:true,id:employeeId});
     }catch(e){return fail(res,e);}
