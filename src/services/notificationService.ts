@@ -30,6 +30,9 @@ async function globalNotificationApi(path:string,method:'GET'|'POST'|'DELETE',da
 }
 
 
+// In managed mode, never share legacy localStorage notifications across accounts.
+const managedNotificationCache = new Map<string,GlobalNotification[]>();
+
 type NotificationListener = (notifications: GlobalNotification[]) => void;
 const listeners = new Set<NotificationListener>();
 
@@ -123,6 +126,10 @@ const DEFAULT_NOTIFICATIONS: GlobalNotification[] = [
 
 export const notificationService = {
   getLocalNotifications(): GlobalNotification[] {
+    if (MANAGED_FIREBASE_ENABLED) {
+      const uid=auth.currentUser?.uid;
+      return uid ? (managedNotificationCache.get(uid)||[]) : [];
+    }
     try {
       const stored = localStorage.getItem(NOTIFICATIONS_STORAGE_KEY);
       if (stored) {
@@ -137,6 +144,11 @@ export const notificationService = {
   },
 
   saveLocalNotifications(list: GlobalNotification[]) {
+    if (MANAGED_FIREBASE_ENABLED) {
+      const uid=auth.currentUser?.uid;
+      if(uid)managedNotificationCache.set(uid,list);
+      return;
+    }
     try {
       localStorage.setItem(NOTIFICATIONS_STORAGE_KEY, JSON.stringify(list));
     } catch (e) {
@@ -333,9 +345,10 @@ export const notificationService = {
     let active=true;
     if (MANAGED_FIREBASE_ENABLED) {
       const refresh=async()=>{
+        const uidAtStart=auth.currentUser?.uid;
         try {
           const result=await globalNotificationApi('/','GET');
-          if(!active)return;
+          if(!active || !uidAtStart || auth.currentUser?.uid!==uidAtStart)return;
           const items=(Array.isArray(result.notifications)?result.notifications:[]) as GlobalNotification[];
           items.sort((a,b)=>new Date(b.createdAt).getTime()-new Date(a.createdAt).getTime());
           this.saveLocalNotifications(items);notifyListeners(items);
