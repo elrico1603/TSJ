@@ -1,7 +1,7 @@
 import { getDailyCombinedRecords, formatPayrollTime as formatTime } from './utils/payroll';
 import React, { useState, useEffect, useRef, Fragment, useCallback } from 'react';
 import { db, auth, APP_ID_PATH, APP_MOBILE_LINK, firebaseConfig, MANAGED_FIREBASE_ENABLED } from './firebase';
-import { managedEmployeeMutation } from './services/managedEmployeeClient';
+import { managedEmployeeMutation, managedEmployeeEditDetail } from './services/managedEmployeeClient';
 import {
   FIREBASE_LOGIN_PILOT,
   authenticateFirebasePilot,
@@ -2388,7 +2388,24 @@ TS Joinery Kanban System`
     }
   };
 
-  const openEditor = (emp: Employee) => {
+  const openEditor = async (emp: Employee) => {
+    if(MANAGED_FIREBASE_ENABLED){
+      try{
+        const details=await managedEmployeeEditDetail(emp.id);
+        const value=(key:string)=>typeof details[key]==='string'?details[key] as string:'';
+        setEnrollForm({
+          name:value('name'),surname:value('surname'),address:value('address'),
+          idNumber:value('idNumber'),taxNumber:value('taxNumber'),uifNumber:value('uifNumber'),
+          contactNumber:value('contactNumber'),personalCode:'',dateStarted:value('dateStarted')
+        });
+        setCapturedPhoto(typeof details.photo==='string'?details.photo:null);
+        setEditingId(emp.id);setIsEditing(true);setShowEnrollModal(true);
+      }catch(error){
+        console.error('Protected employee edit fields unavailable:',error);
+        alert('Cannot open employee editor: '+(error instanceof Error?error.message:'Secure service unavailable.'));
+      }
+      return;
+    }
     setEnrollForm({ 
       name: emp.name||'', surname: emp.surname||'', address: emp.address||'', 
       idNumber: emp.idNumber||'', taxNumber: emp.taxNumber||'', uifNumber: emp.uifNumber||'', 
