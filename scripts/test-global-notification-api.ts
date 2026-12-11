@@ -81,7 +81,7 @@ try {
   assert.equal((await request('POST','/',manager.token,{title:'Incomplete'})).status,400);
   console.log('PASS: unauthorized create and invalid payload denied');
   const notification={title:'Test message',description:'Test-only notification',
-    category:'system_alert',categoryLabel:'System Alerts',priority:'normal',
+    category:'system_alert',categoryLabel:'System Alerts',priority:'medium',
     date:'2026-12-11',time:'12:00',targetRoles:[],targetEmails:[]};
   const created=await request('POST','/',manager.token,notification);
   assert.equal(created.status,201);
