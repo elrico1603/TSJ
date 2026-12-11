@@ -1,4 +1,25 @@
 import { db, APP_ID_PATH } from './firebase';
+import { MANAGED_FIREBASE_ENABLED, auth } from '../firebase';
+
+const env=(import.meta as unknown as {env?:Record<string,string>}).env||{};
+async function protectedKanban(path:string,method:'GET'|'POST'|'DELETE',body?:unknown):Promise<any>{
+  if(!MANAGED_FIREBASE_ENABLED||env.VITE_TSJ_MANAGED_KANBAN_API_ENABLED!=='true')throw Error('Verified Kanban API not enabled.');
+  const user=auth.currentUser;
+  if(!user||user.isAnonymous)throw Error('Firebase sign-in required for Kanban.');
+  const base=String(env.VITE_TSJ_MANAGED_USER_API_BASE_URL||'').replace(/\/+$/,'');
+  if(!(env.VITE_TSJ_LOCAL_PC_TEST==='true'&&base==='http://127.0.0.1:3000')&&
+      !/^https:\/\/[^/]+$/.test(base))throw Error('Secure Kanban backend URL required.');
+  const token=await user.getIdToken();
+  const response=await fetch(base+'/api/managed-kanban'+path,{
+    method,cache:'no-store',
+    headers:{Authorization:'Bearer '+token,...(body===undefined?{}:{'Content-Type':'application/json'})},
+    ...(body===undefined?{}:{body:JSON.stringify(body)})
+  });
+  const result=await response.json().catch(()=>null);
+  if(!response.ok||!result)throw Error(result?.error||'Kanban server operation failed.');
+  return result;
+}
+
 
 export type KanbanStatus = 'ACTIVE' | 'INACTIVE' | 'DISCONTINUED';
 
@@ -111,6 +132,10 @@ function getKanbanCollection() {
  * Retrieves all Kanban cards from Firestore.
  */
 export async function getKanbanCards(): Promise<KanbanCardMaster[]> {
+  if(MANAGED_FIREBASE_ENABLED){
+    const result=await protectedKanban('/','GET');
+    return (result.cards as any[]).map(c=>mapToKanbanCardMaster(c.id,c));
+  }
   const snapshot = await getKanbanCollection().get();
   return snapshot.docs.map(doc => {
     const data = doc.data();
@@ -122,6 +147,15 @@ export async function getKanbanCards(): Promise<KanbanCardMaster[]> {
  * Gets a single Kanban card by ID (internal document ID or human-readable kanbanId)
  */
 export async function getKanbanCard(id: string): Promise<KanbanCardMaster | null> {
+  if(MANAGED_FIREBASE_ENABLED){
+    try{
+      const result=await protectedKanban('/'+encodeURIComponent(id),'GET');
+      return mapToKanbanCardMaster(result.card.id,result.card);
+    } catch(e){
+      if(e instanceof Error&&e.message==='Kanban card not found.')return null;
+      throw e;
+    }
+  }
   // First attempt: try direct document ID
   const doc = await getKanbanCollection().doc(id).get();
   if (doc.exists) {
@@ -237,6 +271,11 @@ export const getKanbanMailtoQRCodeUrl = getKanbanPermanentTemplateIdQRCodeUrl;
  * Integrates perfectly with legacy fields as a wrapper.
  */
 export async function saveKanbanCard(card: KanbanCardMaster): Promise<string> {
+  if(MANAGED_FIREBASE_ENABLED){
+    const result=await protectedKanban('/','POST',{id:card.id,card});
+    if(typeof result.id!=='string')throw Error('Kanban save not confirmed.');
+    return result.id;
+  }
   const id = card.id;
   const locStr = `${card.location?.letter || ''}${card.location?.number || ''}`.trim();
   
@@ -301,6 +340,11 @@ export async function saveKanbanCard(card: KanbanCardMaster): Promise<string> {
  * Delete a Kanban master card
  */
 export async function deleteKanbanCard(id: string): Promise<void> {
+  if(MANAGED_FIREBASE_ENABLED){
+    const result=await protectedKanban('/'+encodeURIComponent(id),'DELETE');
+    if(result.success!==true)throw Error('Kanban delete not confirmed.');
+    return;
+  }
   await getKanbanCollection().doc(id).delete();
 }
 

@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { Wifi, WifiOff, RefreshCw, Clock } from 'lucide-react';
+import { LOCAL_PC_TEST } from '../firebase';
 import { offlineSyncService } from '../services/offlineSyncService';
 
 interface OfflineSyncStatusProps {
@@ -18,7 +19,7 @@ export const OfflineSyncStatus: React.FC<OfflineSyncStatusProps> = ({ className 
   };
 
   const handleSync = async () => {
-    if (!navigator.onLine || isSyncing) return;
+    if (!LOCAL_PC_TEST || !navigator.onLine || isSyncing) return;
     setIsSyncing(true);
     if (announce) announce('Syncing queued offline actions with cloud database...');
     try {
@@ -47,7 +48,7 @@ export const OfflineSyncStatus: React.FC<OfflineSyncStatusProps> = ({ className 
 
     const handleOffline = () => {
       setIsOnline(false);
-      if (announce) announce('Network connection lost. Operating in offline mode.');
+      if (announce) announce('Network connection lost. Clocking requires a connection.');
     };
 
     window.addEventListener('online', handleOnline);
@@ -70,7 +71,7 @@ export const OfflineSyncStatus: React.FC<OfflineSyncStatusProps> = ({ className 
           <RefreshCw size={12} className="animate-spin text-blue-400" />
           <span>Syncing</span>
         </span>
-      ) : pendingCount > 0 ? (
+      ) : LOCAL_PC_TEST && pendingCount > 0 ? (
         <button
           onClick={handleSync}
           className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-amber-500/10 border border-amber-500/30 text-amber-400 hover:bg-amber-500/20 text-[10px] font-black uppercase tracking-wider transition-all"

@@ -6,3 +6,7 @@ coverage/
 *.log
 .env*
 !.env.example
+
+# Local integration backups and generated camera/model assets
+*.bak
+/public/face-verification/

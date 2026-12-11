@@ -1,0 +1,53 @@
+name: Managed user integration
+on:
+  push:
+    branches: [fix/user-authentication-cleanup, work/user-backend-finalization]
+  pull_request:
+    branches: [main]
+    paths:
+      - 'server/**'
+      - 'src/auth.ts'
+      - 'src/services/**'
+      - 'src/components/RolePermissionHub.tsx'
+      - 'scripts/test-*.ts'
+      - 'scripts/audit-firestore-access.mjs'
+      - 'scripts/check-firestore-rule-safety.mjs'
+      - 'tests/managed-users/**'
+      - '.github/workflows/managed-users.yml'
+      - 'package*.json'
+permissions:
+  contents: read
+jobs:
+  managed-users:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - run: npm ci --no-audit --no-fund
+      - name: Reject permissive or non-default-deny Firestore rule files
+        run: node scripts/check-firestore-rule-safety.mjs
+      - name: Generate Firestore access inventory (read-only)
+        run: |
+          node scripts/audit-firestore-access.mjs --json > /tmp/firestore-access-inventory.json
+          node -e "const x=require('/tmp/firestore-access-inventory.json'); if(x.operations<1)process.exit(1); console.log('Firestore source evidence:',x.operations,'across',x.files,'files')"
+      - name: Retain Firestore path inventory for security review
+        uses: actions/upload-artifact@v4
+        with:
+          name: firestore-source-access-inventory
+          path: /tmp/firestore-access-inventory.json
+          retention-days: 7
+      - run: npm run lint
+      - run: npm run test:payroll
+      - run: npm run test:clocking
+      - name: Run isolated Firebase integration tests
+        run: npx --yes firebase-tools emulators:exec --config tests/managed-users/firebase.json --project timbersmith-staging --only auth,firestore 'npm run test:integration'
+      - name: Build with production defaults
+        run: npm run build

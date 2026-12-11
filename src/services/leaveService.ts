@@ -1,4 +1,20 @@
-import { db, APP_ID_PATH } from '../firebase';
+import { db, APP_ID_PATH, MANAGED_FIREBASE_ENABLED, auth } from '../firebase';
+const env=(import.meta as unknown as {env?:Record<string,string>}).env||{};
+const managedLeaveCache=new Map<string,LeaveRequest[]>();
+async function protectedLeave(path:string,method:'GET'|'POST'|'DELETE',body?:unknown):Promise<any>{
+  if(!MANAGED_FIREBASE_ENABLED||env.VITE_TSJ_MANAGED_LEAVE_API_ENABLED!=='true')throw Error('Managed Leave API is not enabled.');
+  const user=auth.currentUser;
+  if(!user||user.isAnonymous)throw Error('Verified Firebase sign-in required.');
+  const base=String(env.VITE_TSJ_MANAGED_USER_API_BASE_URL||'').replace(/\/+$/,'');
+  if(!(env.VITE_TSJ_LOCAL_PC_TEST==='true'&&base==='http://127.0.0.1:3000')&&
+    !/^https:\/\/[^/]+$/.test(base))throw Error('HTTPS Leave backend required.');
+  const token=await user.getIdToken();
+  const result=await fetch(base+'/api/managed-leave'+path,{method,cache:'no-store',headers:{Authorization:'Bearer '+token,...(body===undefined?{}:{'Content-Type':'application/json'})},...(body===undefined?{}:{body:JSON.stringify(body)})});
+  const payload=await result.json().catch(()=>null);
+  if(!result.ok||!payload)throw Error(payload?.error||'Leave operation failed.');
+  return payload;
+}
+
 import { LeaveRequest, LeaveType, LeaveStatus, LeaveBalance, Employee } from '../types';
 import { notificationService } from './notificationService';
 
@@ -96,6 +112,10 @@ export const leaveService = {
   },
 
   getLocalLeaveRequests(): LeaveRequest[] {
+    if(MANAGED_FIREBASE_ENABLED){
+      const uid=auth.currentUser?.uid;
+      return uid?(managedLeaveCache.get(uid)||[]):[];
+    }
     try {
       const stored = localStorage.getItem(LEAVE_STORAGE_KEY);
       if (stored) {
@@ -109,6 +129,11 @@ export const leaveService = {
   },
 
   saveLocalLeaveRequests(list: LeaveRequest[]) {
+    if(MANAGED_FIREBASE_ENABLED){
+      const uid=auth.currentUser?.uid;
+      if(uid)managedLeaveCache.set(uid,list);
+      return;
+    }
     try {
       localStorage.setItem(LEAVE_STORAGE_KEY, JSON.stringify(list));
     } catch (e) {
@@ -133,10 +158,10 @@ export const leaveService = {
     attachmentName?: string | null;
   }): Promise<{ request: LeaveRequest; mailtoLink: string }> {
     const currentList = this.getLocalLeaveRequests();
-    const uniqueId = this.generateUniqueLeaveId(currentList);
+    let uniqueId = this.generateUniqueLeaveId(currentList);
     const workingDays = this.calculateWorkingDays(data.startDate, data.endDate);
 
-    const newRequest: LeaveRequest = {
+    let newRequest: LeaveRequest = {
       id: uniqueId,
       employeeId: data.employee.id,
       employeeName: data.employee.name,
@@ -157,12 +182,22 @@ export const leaveService = {
       fiscalYear: new Date().getFullYear()
     };
 
+    if(MANAGED_FIREBASE_ENABLED){
+      const result=await protectedLeave('/','POST',{
+        employeeId:data.employee.id,leaveType:data.leaveType,
+        startDate:data.startDate,endDate:data.endDate,reason:data.reason,
+        attachmentName:data.attachmentName||null
+      });
+      if(!result.request?.id)throw Error('Leave submission was not confirmed by server.');
+      newRequest=result.request as LeaveRequest;
+      uniqueId=newRequest.id;
+    }
     // 1. Local storage
     const updated = [newRequest, ...currentList];
     this.saveLocalLeaveRequests(updated);
 
     // 2. Firebase persistence
-    if (db && APP_ID_PATH) {
+    if (!MANAGED_FIREBASE_ENABLED && db && APP_ID_PATH) {
       try {
         await db
           .collection('artifacts')
@@ -177,8 +212,9 @@ export const leaveService = {
       }
     }
 
-    // 3. Global Notification Centre alert
-    await notificationService.addNotification({
+    // 3. Global Notification Centre alert. A notification failure must never
+    // make a committed managed leave request appear uncommitted.
+    try { await notificationService.addNotification({
       category: 'leave_request',
       categoryLabel: 'Leave Requests',
       title: `Leave Application: ${newRequest.employeeName} ${newRequest.employeeSurname}`,
@@ -190,7 +226,10 @@ export const leaveService = {
       targetEmails: ['frans@tsjoinery.co.za', 'janah@tsjoinery.co.za'],
       targetRoles: ['Admin', 'Supervisor', 'HR'],
       metadata: { leaveRequestId: uniqueId, employeeId: data.employee.id }
-    });
+    }); } catch(error) {
+      if(!MANAGED_FIREBASE_ENABLED)throw error;
+      console.warn('Leave saved, but protected manager notification could not be dispatched.',error);
+    }
 
     // 4. Create mailto link for direct manager email dispatch
     const mailToRecipients = ['frans@tsjoinery.co.za', 'janah@tsjoinery.co.za'].join(',');
@@ -223,6 +262,13 @@ export const leaveService = {
     comments?: string,
     reviewerName?: string
   ): Promise<LeaveRequest | null> {
+    if(MANAGED_FIREBASE_ENABLED){
+      const result=await protectedLeave('/'+encodeURIComponent(leaveRequestId)+'/status','POST',{status,comments});
+      if(!result.request?.id)throw Error('Leave status update unconfirmed.');
+      const request=result.request as LeaveRequest;
+      this.saveLocalLeaveRequests(this.getLocalLeaveRequests().map(item=>item.id===leaveRequestId?request:item));
+      return request;
+    }
     const current = this.getLocalLeaveRequests();
     let targetReq: LeaveRequest | null = null;
 
@@ -245,7 +291,7 @@ export const leaveService = {
     this.saveLocalLeaveRequests(updated);
 
     // Sync to Firebase
-    if (db && APP_ID_PATH) {
+    if (!MANAGED_FIREBASE_ENABLED && db && APP_ID_PATH) {
       try {
         await db
           .collection('artifacts')
@@ -279,11 +325,17 @@ export const leaveService = {
   },
 
   async deleteLeaveRequest(leaveRequestId: string): Promise<boolean> {
+    if(MANAGED_FIREBASE_ENABLED){
+      const result=await protectedLeave('/'+encodeURIComponent(leaveRequestId),'DELETE');
+      if(result.success!==true)throw Error('Leave delete unconfirmed.');
+      this.saveLocalLeaveRequests(this.getLocalLeaveRequests().filter(x=>x.id!==leaveRequestId));
+      return true;
+    }
     const current = this.getLocalLeaveRequests();
     const updated = current.filter(req => req.id !== leaveRequestId);
     this.saveLocalLeaveRequests(updated);
 
-    if (db && APP_ID_PATH) {
+    if (!MANAGED_FIREBASE_ENABLED && db && APP_ID_PATH) {
       try {
         await db
           .collection('artifacts')
@@ -302,8 +354,24 @@ export const leaveService = {
 
   subscribeLeaveRequests(callback: (requests: LeaveRequest[]) => void) {
     callback(this.getLocalLeaveRequests());
+    if(MANAGED_FIREBASE_ENABLED){
+      let alive=true;
+      const refresh=async()=>{
+        const uid=auth.currentUser?.uid;
+        try{
+          const result=await protectedLeave('/','GET');
+          if(!alive||!uid||uid!==auth.currentUser?.uid)return;
+          const items=(Array.isArray(result.requests)?result.requests:[]) as LeaveRequest[];
+          this.saveLocalLeaveRequests(items);
+          callback(items);
+        }catch(e){console.warn('Protected leave refresh unavailable:',e);}
+      };
+      void refresh();
+      const timer=setInterval(()=>{void refresh();},30000);
+      return ()=>{alive=false;clearInterval(timer);};
+    }
 
-    if (db && APP_ID_PATH) {
+    if (!MANAGED_FIREBASE_ENABLED && db && APP_ID_PATH) {
       try {
         const unsubscribe = db
           .collection('artifacts')

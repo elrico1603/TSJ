@@ -1,7 +1,37 @@
-import { db, APP_ID_PATH } from '../firebase';
+import { auth, db, APP_ID_PATH, MANAGED_FIREBASE_ENABLED } from '../firebase';
 import { GlobalNotification, NotificationCategory, NotificationPriority } from '../types';
 
 const NOTIFICATIONS_STORAGE_KEY = 'tsj_global_notifications_v1';
+
+// Managed-user cutover: never fall back to unauthenticated browser Firestore
+// when canonical Firebase identity is enabled. The protected API is opt-in.
+const env = (import.meta as unknown as {env?:Record<string,string>}).env || {};
+async function globalNotificationApi(path:string,method:'GET'|'POST'|'DELETE',data?:unknown):Promise<any> {
+  if (!MANAGED_FIREBASE_ENABLED || env.VITE_TSJ_GLOBAL_NOTIFICATIONS_API_ENABLED!=='true') {
+    throw new Error('Verified global notifications API is not enabled.');
+  }
+  const user=auth.currentUser;
+  if(!user||user.isAnonymous)throw new Error('Verified Firebase sign-in is required.');
+  const token=await user.getIdToken();
+  const base=String(env.VITE_TSJ_MANAGED_USER_API_BASE_URL||'').replace(/\/+$/,'');
+  if(!base||!/^https:\/\/[^/]+$/.test(base)) {
+    if(!(env.VITE_TSJ_LOCAL_PC_TEST==='true'&&base==='http://127.0.0.1:3000'))
+      throw new Error('A verified HTTPS notification API URL is required.');
+  }
+  const response=await fetch(base+'/api/global-notifications'+path,{
+    method,
+    headers:{Authorization:'Bearer '+token,...(data===undefined?{}:{'Content-Type':'application/json'})},
+    ...(data===undefined?{}:{body:JSON.stringify(data)}),
+    cache:'no-store'
+  });
+  const result=await response.json().catch(()=>null);
+  if(!response.ok||!result)throw new Error(result?.error||'Notification service unavailable.');
+  return result;
+}
+
+
+// In managed mode, never share legacy localStorage notifications across accounts.
+const managedNotificationCache = new Map<string,GlobalNotification[]>();
 
 type NotificationListener = (notifications: GlobalNotification[]) => void;
 const listeners = new Set<NotificationListener>();
@@ -96,6 +126,10 @@ const DEFAULT_NOTIFICATIONS: GlobalNotification[] = [
 
 export const notificationService = {
   getLocalNotifications(): GlobalNotification[] {
+    if (MANAGED_FIREBASE_ENABLED) {
+      const uid=auth.currentUser?.uid;
+      return uid ? (managedNotificationCache.get(uid)||[]) : [];
+    }
     try {
       const stored = localStorage.getItem(NOTIFICATIONS_STORAGE_KEY);
       if (stored) {
@@ -110,6 +144,11 @@ export const notificationService = {
   },
 
   saveLocalNotifications(list: GlobalNotification[]) {
+    if (MANAGED_FIREBASE_ENABLED) {
+      const uid=auth.currentUser?.uid;
+      if(uid)managedNotificationCache.set(uid,list);
+      return;
+    }
     try {
       localStorage.setItem(NOTIFICATIONS_STORAGE_KEY, JSON.stringify(list));
     } catch (e) {
@@ -126,6 +165,17 @@ export const notificationService = {
       createdAt: new Date().toISOString()
     };
 
+    // Managed clients write only through the verified server. Never use the
+    // legacy direct Firestore path as a fallback after a failed API call.
+    if (MANAGED_FIREBASE_ENABLED) {
+      const result = await globalNotificationApi('/', 'POST', newNotif);
+      const confirmed = result.notification as GlobalNotification;
+      if(!confirmed?.id)throw new Error('Notification was not confirmed by the server.');
+      const updated=[confirmed,...this.getLocalNotifications()];
+      this.saveLocalNotifications(updated);notifyListeners(updated);
+      return confirmed;
+    }
+
     // 1. Local update
     const current = this.getLocalNotifications();
     const updated = [newNotif, ...current];
@@ -133,7 +183,7 @@ export const notificationService = {
     notifyListeners(updated);
 
     // 2. Firebase update
-    if (db && APP_ID_PATH) {
+    if (!MANAGED_FIREBASE_ENABLED && db && APP_ID_PATH) {
       try {
         await db
           .collection('artifacts')
@@ -174,12 +224,13 @@ export const notificationService = {
   },
 
   async markAsRead(id: string): Promise<void> {
+    if (MANAGED_FIREBASE_ENABLED) await globalNotificationApi('/'+encodeURIComponent(id)+'/read','POST');
     const current = this.getLocalNotifications();
     const updated = current.map(n => (n.id === id ? { ...n, isRead: true } : n));
     this.saveLocalNotifications(updated);
     notifyListeners(updated);
 
-    if (db && APP_ID_PATH) {
+    if (!MANAGED_FIREBASE_ENABLED && db && APP_ID_PATH) {
       try {
         await db
           .collection('artifacts')
@@ -196,12 +247,16 @@ export const notificationService = {
   },
 
   async markAllAsRead(): Promise<void> {
+    if (MANAGED_FIREBASE_ENABLED) {
+      const result=await globalNotificationApi('/read-all','POST');
+      if(result.hasMore)throw new Error('Only the first batch of notifications was marked. Retry the operation.');
+    }
     const current = this.getLocalNotifications();
     const updated = current.map(n => ({ ...n, isRead: true }));
     this.saveLocalNotifications(updated);
     notifyListeners(updated);
 
-    if (db && APP_ID_PATH) {
+    if (!MANAGED_FIREBASE_ENABLED && db && APP_ID_PATH) {
       try {
         const batch = db.batch();
         const snapshot = await db
@@ -222,12 +277,13 @@ export const notificationService = {
   },
 
   async deleteNotification(id: string): Promise<void> {
+    if (MANAGED_FIREBASE_ENABLED) await globalNotificationApi('/'+encodeURIComponent(id),'DELETE');
     const current = this.getLocalNotifications();
     const updated = current.filter(n => n.id !== id);
     this.saveLocalNotifications(updated);
     notifyListeners(updated);
 
-    if (db && APP_ID_PATH) {
+    if (!MANAGED_FIREBASE_ENABLED && db && APP_ID_PATH) {
       try {
         await db
           .collection('artifacts')
@@ -255,10 +311,13 @@ export const notificationService = {
       (n.title.includes(requestNumber) || (n.description && n.description.includes(requestNumber)))
     ));
 
+    if (MANAGED_FIREBASE_ENABLED) {
+      for(const item of matched) await globalNotificationApi('/'+encodeURIComponent(item.id),'DELETE');
+    }
     this.saveLocalNotifications(remaining);
     notifyListeners(remaining);
 
-    if (db && APP_ID_PATH) {
+    if (!MANAGED_FIREBASE_ENABLED && db && APP_ID_PATH) {
       try {
         for (const notif of matched) {
           await db
@@ -282,8 +341,26 @@ export const notificationService = {
     callback(this.getLocalNotifications());
 
     let firebaseUnsub: (() => void) | null = null;
+    let managedPoll: ReturnType<typeof setInterval> | undefined;
+    let active=true;
+    if (MANAGED_FIREBASE_ENABLED) {
+      const refresh=async()=>{
+        const uidAtStart=auth.currentUser?.uid;
+        try {
+          const result=await globalNotificationApi('/','GET');
+          if(!active || !uidAtStart || auth.currentUser?.uid!==uidAtStart)return;
+          const items=(Array.isArray(result.notifications)?result.notifications:[]) as GlobalNotification[];
+          items.sort((a,b)=>new Date(b.createdAt).getTime()-new Date(a.createdAt).getTime());
+          this.saveLocalNotifications(items);notifyListeners(items);
+        } catch(error) {
+          console.warn('Protected notification subscription unavailable:',error);
+        }
+      };
+      void refresh();
+      managedPoll=setInterval(()=>{void refresh();},30000);
+    }
 
-    if (db && APP_ID_PATH) {
+    if (!MANAGED_FIREBASE_ENABLED && db && APP_ID_PATH) {
       try {
         firebaseUnsub = db
           .collection('artifacts')
@@ -314,6 +391,8 @@ export const notificationService = {
     }
 
     return () => {
+      active=false;
+      if(managedPoll)clearInterval(managedPoll);
       listeners.delete(callback);
       if (firebaseUnsub) {
         firebaseUnsub();

@@ -1,4 +1,4 @@
-import { db, APP_ID_PATH } from '../firebase';
+import { db, APP_ID_PATH, LOCAL_PC_TEST } from '../firebase';
 
 export interface QueuedAction {
   id: string;
@@ -38,7 +38,7 @@ export const offlineSyncService = {
 
   async processQueue(onProgress?: (count: number) => void): Promise<{ success: number; failed: number }> {
     const queue = this.getQueue();
-    if (queue.length === 0) return { success: 0, failed: 0 };
+    if (!LOCAL_PC_TEST || queue.length === 0) return { success: 0, failed: queue.length };
 
     let success = 0;
     let failed = 0;
