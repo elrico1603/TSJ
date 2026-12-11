@@ -58,6 +58,23 @@ service cloud.firestore {
     match /artifacts/timbersmith-terminal-v1/public/notifications/items/{id} {
       allow read, write: if false;
     }
+    // All migrated business data is server-owned and must not be exposed
+    // through legacy browser Firestore paths, regardless of role labels.
+    match /artifacts/timbersmith-terminal-v1/public/data/employees/{id} {
+      allow read, write: if false;
+    }
+    match /artifacts/timbersmith-terminal-v1/public/leave_requests/items/{id} {
+      allow read, write: if false;
+    }
+    match /artifacts/timbersmith-terminal-v1/public/data/inventory/{id} {
+      allow read, write: if false;
+    }
+    match /artifacts/timbersmith-terminal-v1/public/data/inventory_history/{id} {
+      allow read, write: if false;
+    }
+    match /artifacts/timbersmith-terminal-v1/public/data/kanbanCards/{id} {
+      allow read, write: if false;
+    }
     // Each authenticated employee can read only their own inbox.
     // All notification delivery and inbox mutations use the protected server.
     match /artifacts/timbersmith-terminal-v1/users/{id}/notifications/{notificationId} {
