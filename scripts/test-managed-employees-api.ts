@@ -36,7 +36,7 @@ const identity=new FirebaseIdentityService({
   async readLink(uid){const x=await db.doc('authUserLinks/'+uid).get();return x.exists?x.data() as any:null;},
   async readProfile(id){const x=await db.doc(root+'/private/users/active/'+id).get();return x.exists?x.data()||null:null;}
 });
-const app=express();
+const app=express();app.use(express.json({limit:'256kb'}));
 app.use('/api/managed-employees',createManagedEmployeesRouter({
   database:()=>db,resolveIdentity:t=>identity.resolveToken(t)
 }));
@@ -46,8 +46,15 @@ async function read(path:string,token?:string){
   const r=await fetch('http://127.0.0.1:'+port+'/api/managed-employees'+path,{headers:token?{Authorization:'Bearer '+token}:{}});
   return {status:r.status,data:await r.json()};
 }
+async function write(path:string,token:string,body:unknown){
+  const res=await fetch('http://127.0.0.1:'+port+'/api/managed-employees'+path,{
+    method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify(body)});
+  return {status:res.status,data:await res.json()};
+}
 try{
-  const viewer=await session('employee-manager','BR-001',{'Employer Registration':{View:'allow'}});
+  const viewer=await session('employee-manager','BR-001',{
+    'Employer Registration':{View:'allow',Create:'allow',Edit:'allow'},
+    'Archive Profiles':{Edit:'allow'}});
   const other=await session('employee-other','BR-002',{'Employer Registration':{View:'allow'}});
   const denied=await session('employee-denied','BR-001',{'Employer Registration':{View:'deny'}});
   const employees=db.collection(root+'/public/data/employees');
@@ -58,6 +65,7 @@ try{
   await employees.doc('TEST-002').set({id:'TEST-002',name:'Test',surname:'Two',status:'In',branchId:'BR-002'});
   await branches.doc('TEST-001').set({employeeId:'TEST-001',branchId:'BR-001',active:true});
   await branches.doc('TEST-002').set({employeeId:'TEST-002',branchId:'BR-002',active:true});
+  await db.collection('branches').doc('BR-001').set({status:'active'});
   assert.equal((await read('/')).status,401);
   assert.equal((await read('/',denied.token)).status,403);
   const result=await read('/',viewer.token);
@@ -73,6 +81,36 @@ try{
   assert.equal((await read('/',viewer.token)).status,403);
   await db.doc('authUserLinks/'+other.uid).update({active:false});
   assert.equal((await read('/',other.token)).status,401);
+  const profile={name:'New',surname:'Employee',dateStarted:'2026-12-11',personalCode:'TEST-0001'};
+  assert.equal((await write('/',denied.token,{profile})).status,403);
+  const created=await write('/',viewer.token,{profile});
+  assert.equal(created.status,201);
+  const id=created.data.id;
+  const ref=employees.doc(id),assignment=branches.doc(id);
+  assert.equal((await ref.get()).data()?.shifts?.length,0);
+  assert.equal((await assignment.get()).data()?.branchId,'BR-001');
+  await ref.update({shifts:[{id:'SHIFT-1',hours:8}],breaks:[{id:'TEA-1'}],
+    history:[{id:'ATT-1'}],hourlyRate:'75.00',pin:'1234',clockPin:'9876'});
+  assert.equal((await write('/'+id+'/profile',viewer.token,{profile:{
+    name:'Changed',surname:'Employee',shifts:[]}})).status,200);
+  const afterEdit=(await ref.get()).data()!;
+  assert.equal(afterEdit.name,'Changed');
+  assert.equal(afterEdit.shifts.length,1);
+  assert.equal(afterEdit.breaks.length,1);
+  assert.equal(afterEdit.hourlyRate,'75.00');
+  assert.equal(afterEdit.pin,'1234');
+  assert.equal((await write('/'+id+'/archive',denied.token,{reason:'Test'})).status,403);
+  assert.equal((await write('/'+id+'/archive',viewer.token,{reason:'Test archive'})).status,200);
+  const archived=(await ref.get()).data()!;
+  assert.equal(archived.status,'Archived');
+  assert.equal(archived.shifts.length,1);
+  assert.equal(archived.history.length,1);
+  assert.equal(archived.clockPin,'9876');
+  assert.equal((await write('/'+id+'/profile',viewer.token,{profile})).status,409);
+  assert.equal((await write('/'+id+'/unarchive',viewer.token,{})).status,200);
+  assert.equal((await ref.get()).data()?.status,'Out');
+  assert.equal((await ref.get()).data()?.shifts?.length,1);
+  console.log('PASS: managed employee create/edit/archive retain shifts, breaks, credentials and pay fields');
   console.log('PASS: employee branch isolation, token revocation, explicit permissions, sensitive field redaction');
 }finally{
   await new Promise<void>(resolve=>server.close(()=>resolve()));
