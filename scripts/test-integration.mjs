@@ -9,7 +9,7 @@ if(hub.auth?.host!=='127.0.0.1'||hub.auth?.port!==9099||hub.firestore?.host!=='1
 const suites=[
   'test-clocking-mutation-guard','test-clocking-history-integrity','test-clocking-branch-manifest',
   'test-clocking-branch-transfer','test-managed-clocking-integration','test-phase-c-server-permissions',
-  'test-managed-user','test-managed-policy-service','test-factory-user-workflow','test-managed-security-rules','test-global-notification-api',
+  'test-managed-user','test-managed-policy-service','test-factory-user-workflow','test-managed-security-rules','test-global-notification-api','test-managed-kanban-api',
   'test-firebase-identity','test-production-migration-guard','test-face-profile','test-face-api'
 ];
 const failed=[];
