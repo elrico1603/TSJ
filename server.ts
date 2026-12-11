@@ -15,6 +15,7 @@ import { createGlobalNotificationsRouter, globalNotificationsApiEnabled } from '
 import { createManagedKanbanRouter, managedKanbanEnabled } from './server/managedKanbanRouter';
 import { createManagedLeaveRouter, managedLeaveEnabled } from './server/managedLeaveRouter';
 import { createManagedEmployeesRouter, managedEmployeesApiEnabled } from './server/managedEmployeesRouter';
+import { createManagedInventoryRouter, managedInventoryEnabled } from './server/managedInventoryRouter';
 import { createManagedUserRouter, managedUserApiEnabled } from './server/managedUserRouter';
 import { createClockingRouter, clockingApiEnabled } from './server/managedClockingRouter';
 import { createFaceProfileRouter, faceProfileApiEnabled } from './server/faceProfiles/router';
@@ -100,6 +101,7 @@ async function startServer() {
         (managedKanbanEnabled() && req.path.startsWith('/managed-kanban')) ||
         (managedLeaveEnabled() && req.path.startsWith('/managed-leave')) ||
         (managedEmployeesApiEnabled() && req.path.startsWith('/managed-employees')) ||
+        (managedInventoryEnabled() && req.path.startsWith('/managed-inventory')) ||
         (faceProfileApiEnabled() && req.path.startsWith('/face-profiles/')) ||
         (clockTestApiEnabled && ['/clocking/test-device-status','/clocking/test-replay'].includes(req.path))) return next();
     return res.status(403).json({error:'Local PC test: production integrations are disabled.'});
@@ -110,6 +112,7 @@ async function startServer() {
   if (managedKanbanEnabled()) app.use('/api/managed-kanban', createManagedKanbanRouter());
   if (managedLeaveEnabled()) app.use('/api/managed-leave', createManagedLeaveRouter());
   if (managedEmployeesApiEnabled()) app.use('/api/managed-employees', createManagedEmployeesRouter());
+  if (managedInventoryEnabled()) app.use('/api/managed-inventory', createManagedInventoryRouter());
 
   if (managedUserApiEnabled()) app.use('/api/managed-users', createManagedUserRouter());
   // Strictly opt-in managed Clocking API; the existing production client is unchanged.
