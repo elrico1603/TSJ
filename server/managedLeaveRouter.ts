@@ -19,7 +19,7 @@ export function managedLeaveEnabled():boolean{
   return process.env.TSJ_MANAGED_LEAVE_API_ENABLED==='true'&&
     (isolatedFirebase||process.env.TSJ_MANAGED_RULES_VERIFIED==='I_VERIFIED_MANAGED_IDENTITY_ACCESS');
 }
-type Access={db:Firestore;identity:ResolvedIdentity;branchId:string};
+type Access={db:Firestore;identity:ResolvedIdentity;branchId:string;canManage:boolean};
 export type LeaveDeps={database?:()=>Firestore;resolveIdentity?:(token:string)=>Promise<ResolvedIdentity>};
 const validDate=(v:unknown):v is string=>typeof v==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(v)&&
   !Number.isNaN(Date.parse(v))&&new Date(v).toISOString().slice(0,10)===v;
@@ -49,7 +49,8 @@ export function createManagedLeaveRouter(deps:LeaveDeps={}):Router{
     if(!o||o.userId!==identity.profileId||o.userEmail!==identity.email||
       !allowed(o.permissions?.['Leave Management']?.[action])||
       !id(o.branchId))throw Error('FORBIDDEN');
-    return {db,identity,branchId:o.branchId};
+    return {db,identity,branchId:o.branchId,
+      canManage:allowed(o.permissions?.['Leave Management']?.Approve)||allowed(o.permissions?.['Leave Management']?.Edit)};
   }
   async function verifyEmployee(a:Access,employeeId:string){
     const [snap,assignment]=await Promise.all([
@@ -91,7 +92,14 @@ export function createManagedLeaveRouter(deps:LeaveDeps={}):Router{
       const branches=new Map(ids.map((x,i)=>[x,
         assignments[i]?.data()?.active===true&&assignments[i]?.data()?.employeeId===x
           ? assignments[i]?.data()?.branchId:null]));
-      const records=docs.docs.filter(d=>branches.get(d.data().employeeId)===a.branchId)
+      // A non-manager may only see their own leave. Branch access alone must
+      // never reveal other employees' medical/leave reasons.
+      const employeeDocs=ids.length
+        ? await a.db.getAll(...ids.map(x=>a.db.collection(EMPLOYEES).doc(x))):[];
+      const owners=new Map(ids.map((x,i)=>[x,employeeDocs[i]?.data()?.firebaseUid]));
+      const records=docs.docs.filter(d=>
+        branches.get(d.data().employeeId)===a.branchId &&
+        (a.canManage || owners.get(d.data().employeeId)===a.identity.uid))
         .map(d=>{const {personalCode,attachmentUrl,...safe}=d.data();return {...safe,id:d.id};});
       return res.json({requests:records});
     }catch(e){return fail(res,e);}
