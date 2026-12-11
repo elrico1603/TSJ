@@ -26,7 +26,7 @@ async function seed(id:string,permissions:Record<string,unknown>){
   const user=await a.createUser({email,password:'TestOnly12345!'});
   await db.doc('authUserLinks/'+user.uid).set({uid:user.uid,profileId:id,email,active:true});
   await db.doc(profiles+'/'+id).set({id,email,firebaseUid:user.uid,active:true,isApproved:true,status:'active',name:id,role:'Employee'});
-  await db.doc('userPermissionOverrides/'+id).set({userId:id,userEmail:email,permissions});
+  await db.doc('userPermissionOverrides/'+id).set({userId:id,userEmail:email,branchId:'BR-001',permissions});
   const client=initClient({projectId:testProjectId,apiKey:'demo-key',authDomain:testProjectId+'.firebaseapp.com'},'kanban-'+clients.length);
   clients.push(client);
   const auth=clientAuth(client);
@@ -55,6 +55,8 @@ async function call(method:string,path:string,token?:string,body?:unknown){
 try {
   const manager=await seed('kanban-manager',{'Kanban Designer':{View:'allow',Create:'allow',Edit:'allow',Delete:'allow'}});
   const worker=await seed('kanban-worker',{'Kanban Designer':{View:'allow',Create:'deny',Edit:'deny',Delete:'deny'}});
+  const other=await seed('kanban-other',{'Kanban Designer':{View:'allow',Create:'allow',Edit:'allow',Delete:'allow'}});
+  await db.doc('userPermissionOverrides/'+other.id).update({branchId:'BR-002'});
   assert.equal((await call('GET','/')).status,401);
   assert.equal((await call('POST','/',worker.token,{})).status,400);
   const card={kanbanId:'KAN-000555',productDescription:'Test board',supplierName:'Test vendor',
@@ -71,6 +73,10 @@ try {
   assert.equal((await db.collection(cards).doc(id).get()).data()?.cardData?.kanbanId,'KAN-000555');
   assert.equal((await call('GET','/',worker.token)).result.cards.length,1);
   assert.equal((await call('GET','/'+id,worker.token)).status,200);
+  assert.equal((await call('GET','/',other.token)).result.cards.length,0);
+  assert.equal((await call('GET','/'+id,other.token)).status,404);
+  assert.equal((await call('DELETE','/'+id,other.token)).status,403);
+  assert.equal((await call('POST','/',other.token,{id,card})).status,403);
   assert.equal((await call('DELETE','/'+id,worker.token)).status,403);
   assert.equal((await call('POST','/',worker.token,{id,card})).status,403);
   const updated=await call('POST','/',manager.token,{id,card:{...card,productDescription:'Updated board'}});
