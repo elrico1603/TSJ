@@ -4,6 +4,7 @@
  * paths until an independently tested migration is authorized.
  */
 import {Router,type Request,type Response} from 'express';
+import {randomUUID} from 'node:crypto';
 import type {Firestore} from 'firebase-admin/firestore';
 import {getServerFirestore,isolatedFirebase} from './firebaseAdmin';
 import {firebaseIdentityService,type ResolvedIdentity} from './firebaseIdentityService';
@@ -28,7 +29,7 @@ export function createManagedEmployeesRouter(deps:EmployeeDeps={}):Router{
     if(!managedEmployeesApiEnabled())return res.status(503).json({error:'Managed Employees API disabled.'});
     next();
   });
-  async function actor(req:Request){
+  async function actor(req:Request,action='View',module='Employer Registration'){
     const token=/^Bearer (\S+)$/.exec(req.header('Authorization')||'')?.[1];
     if(!token||token.length>8192)throw Error('UNAUTHORIZED');
     const identity=await (deps.resolveIdentity||((s:string)=>firebaseIdentityService.resolveToken(s)))(token).catch(()=>null);
@@ -37,15 +38,17 @@ export function createManagedEmployeesRouter(deps:EmployeeDeps={}):Router{
     const snap=await db.collection('userPermissionOverrides').doc(identity.profileId).get();
     const o=snap.data();
     if(!o||o.userId!==identity.profileId||o.userEmail!==identity.email||
-      !id(o.branchId)||!allow(o.permissions?.['Employer Registration']?.View))throw Error('FORBIDDEN');
-    return {db,branchId:o.branchId};
+      !id(o.branchId)||!allow(o.permissions?.[module]?.[action]))throw Error('FORBIDDEN');
+    return {db,branchId:o.branchId,profileId:identity.profileId};
   }
   function fail(res:Response,e:unknown){
     const s=e instanceof Error?e.message:'';
-    const status=s==='UNAUTHORIZED'?401:s==='FORBIDDEN'?403:s==='BAD_INPUT'?400:503;
+    const status=s==='UNAUTHORIZED'?401:s==='FORBIDDEN'?403:s==='BAD_INPUT'?400:
+      s==='NOT_FOUND'?404:s==='CONFLICT'?409:503;
     return res.status(status).json({error:status===401?'Verified Firebase authentication required.':
       status===403?'Branch and Employer Registration View permission required.':
-      status===400?'Invalid employee reference.':'Employee lookup unavailable.'});
+      status===400?'Invalid employee profile input.':status===404?'Employee record not found.':
+      status===409?'Employee record changed or conflicts with existing assignment.':'Employee operation unavailable.'});
   }
   router.get('/',async(req,res)=>{
     try {
@@ -82,6 +85,102 @@ export function createManagedEmployeesRouter(deps:EmployeeDeps={}):Router{
       const safe:Record<string,unknown>={id:employeeId};
       for(const field of SAFE_FIELDS)if(data?.[field]!==undefined)safe[field]=data[field];
       return res.json({employee:safe});
+    }catch(e){return fail(res,e);}
+  });
+  const PROFILE_FIELDS=['name','surname','address','idNumber','taxNumber',
+    'uifNumber','contactNumber','personalCode','dateStarted','photo'] as const;
+  function validatedProfile(payload:unknown){
+    if(!payload||typeof payload!=='object'||Array.isArray(payload))throw Error('BAD_INPUT');
+    const src=payload as Record<string,unknown>,out:Record<string,unknown>={};
+    if(typeof src.name!=='string'||!src.name.trim()||src.name.length>100||
+       typeof src.surname!=='string'||!src.surname.trim()||src.surname.length>100)
+       throw Error('BAD_INPUT');
+    for(const field of PROFILE_FIELDS){
+      const v=src[field];
+      if(v===undefined)continue;
+      if(v!==null&& (typeof v!=='string'||v.length>(field==='photo'?200000:300)))
+        throw Error('BAD_INPUT');
+      out[field]=v;
+    }
+    // Do not permit changes to shifts, breaks, wages, operational status,
+    // clocking credentials, branch, user permissions or employee IDs here.
+    return out;
+  }
+  async function verifiedEmployee(db:Firestore,branchId:string,employeeId:string){
+    const [record,assignment]=await Promise.all([
+      db.collection(EMPLOYEES).doc(employeeId).get(),
+      db.collection(ASSIGNMENTS).doc(employeeId).get()]);
+    const a=assignment.data(),data=record.data();
+    if(!record.exists)throw Error('NOT_FOUND');
+    if(a?.active!==true||a.employeeId!==employeeId||a.branchId!==branchId||
+       (data?.branchId&&data.branchId!==branchId))throw Error('FORBIDDEN');
+    return {ref:record.ref,assignment:assignment.ref};
+  }
+  router.post('/',async(req,res)=>{
+    try{
+      const {db,branchId,profileId}=await actor(req,'Create');
+      const profile=validatedProfile(req.body?.profile);
+      const branch=await db.collection('branches').doc(branchId).get();
+      if(!branch.exists||branch.data()?.status!=='active')throw Error('FORBIDDEN');
+      const employeeId='EMP-'+randomUUID(),now=new Date().toISOString();
+      const ref=db.collection(EMPLOYEES).doc(employeeId);
+      const assignment=db.collection(ASSIGNMENTS).doc(employeeId);
+      await db.runTransaction(async tx=>{
+        const [e,a]=await Promise.all([tx.get(ref),tx.get(assignment)]);
+        if(e.exists||a.exists)throw Error('CONFLICT');
+        tx.create(ref,{...profile,id:employeeId,branchId,
+          role:'Artisan',status:'Out',isArchived:false,
+          todayHours:0,yesterdayHours:0,weeklyHours:0,monthlyHours:0,
+          shifts:[],history:[],breaks:[],createdAt:now,createdBy:profileId});
+        tx.create(assignment,{employeeId,branchId,active:true,
+          createdAt:now,updatedAt:now,updatedBy:profileId});
+      });
+      return res.status(201).json({success:true,id:employeeId});
+    }catch(e){return fail(res,e);}
+  });
+  router.post('/:employeeId/profile',async(req,res)=>{
+    try{
+      const {db,branchId}=await actor(req,'Edit');
+      if(!id(req.params.employeeId))throw Error('BAD_INPUT');
+      const profile=validatedProfile(req.body?.profile);
+      const {ref}=await verifiedEmployee(db,branchId,req.params.employeeId);
+      await db.runTransaction(async tx=>{
+        const snap=await tx.get(ref);
+        if(!snap.exists||snap.data()?.isArchived===true)throw Error('CONFLICT');
+        tx.update(ref,profile);
+      });
+      return res.json({success:true,id:req.params.employeeId});
+    }catch(e){return fail(res,e);}
+  });
+  router.post('/:employeeId/archive',async(req,res)=>{
+    try{
+      const {db,branchId,profileId}=await actor(req,'Edit','Archive Profiles');
+      const employeeId=req.params.employeeId;
+      if(!id(employeeId)||typeof req.body?.reason!=='string'||
+         !req.body.reason.trim()||req.body.reason.length>500)throw Error('BAD_INPUT');
+      const {ref}=await verifiedEmployee(db,branchId,employeeId);
+      await db.runTransaction(async tx=>{
+        const snap=await tx.get(ref);
+        if(!snap.exists||snap.data()?.isArchived===true)throw Error('CONFLICT');
+        // Archive state only. Never rewrite attendance, PINs or payroll fields.
+        tx.update(ref,{isArchived:true,status:'Archived',
+          archiveReason:req.body.reason,archiveDate:new Date().toISOString().slice(0,10),
+          archivedBy:profileId});
+      });
+      return res.json({success:true,id:employeeId});
+    }catch(e){return fail(res,e);}
+  });
+  router.post('/:employeeId/unarchive',async(req,res)=>{
+    try{
+      const {db,branchId}=await actor(req,'Edit','Archive Profiles');
+      if(!id(req.params.employeeId))throw Error('BAD_INPUT');
+      const {ref}=await verifiedEmployee(db,branchId,req.params.employeeId);
+      await db.runTransaction(async tx=>{
+        const snap=await tx.get(ref);
+        if(!snap.exists||snap.data()?.isArchived!==true)throw Error('CONFLICT');
+        tx.update(ref,{isArchived:false,status:'Out',archiveReason:null,archiveDate:null});
+      });
+      return res.json({success:true,id:req.params.employeeId});
     }catch(e){return fail(res,e);}
   });
   return router;
