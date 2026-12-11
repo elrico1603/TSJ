@@ -76,6 +76,13 @@ try{
   for(const name of ['pin','clockPin','personalCode','idNumber','hourlyRate','shifts','history','breaks'])
     assert.equal(item[name],undefined);
   assert.equal((await read('/TEST-002',viewer.token)).status,403);
+  const editInfo=await read('/TEST-001/edit',viewer.token);
+  assert.equal(editInfo.status,200);
+  assert.equal(editInfo.data.employee.idNumber,'SENSITIVE');
+  assert.equal(editInfo.data.employee.clockPin,undefined);
+  assert.equal(editInfo.data.employee.hourlyRate,undefined);
+  assert.equal((await read('/TEST-001/edit',other.token)).status,403);
+  assert.equal((await read('/TEST-001/edit',denied.token)).status,403);
   assert.equal((await read('/',other.token)).data.employees.length,1);
   await db.doc('userPermissionOverrides/'+viewer.id).update({'permissions.Employer Registration.View':'deny'});
   assert.equal((await read('/',viewer.token)).status,403);
