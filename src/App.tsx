@@ -2342,7 +2342,9 @@ TS Joinery Kanban System`
         const editing=isEditing&&Boolean(editingId);
         const result=await managedEmployeeMutation(editing?'/'+encodeURIComponent(editingId!)+'/profile':'/',{profile:profileData});
         if(editing){
-          setEmployees(prev=>prev.map(emp=>emp.id===result.id?{...emp,...profileData}:emp));
+          const {personalCode:unchangedCode,...editableProfile}=profileData;
+          void unchangedCode; // Server never rotates personalCode from profile edits.
+          setEmployees(prev=>prev.map(emp=>emp.id===result.id?{...emp,...editableProfile}:emp));
         }else{
           setEmployees(prev=>[...prev,{id:result.id,...profileData,...defaultOperationalState,role:'Artisan'} as Employee]);
         }
