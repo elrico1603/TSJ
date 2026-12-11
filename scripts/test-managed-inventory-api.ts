@@ -24,7 +24,8 @@ async function createUser(id:string,branchId:string,view:boolean){
   const u=await auth.createUser({email,password:'TestOnly12345!'});
   await db.doc('authUserLinks/'+u.uid).set({uid:u.uid,profileId:id,email,active:true});
   await db.doc(root+'/private/users/active/'+id).set({id,email,firebaseUid:u.uid,active:true,isApproved:true,status:'active'});
-  await db.doc('userPermissionOverrides/'+id).set({userId:id,userEmail:email,branchId,permissions:{Inventory:{View:view?'allow':'deny'}}});
+  await db.doc('userPermissionOverrides/'+id).set({userId:id,userEmail:email,branchId,permissions:{Inventory:{View:view?'allow':'deny',Edit:view?'allow':'deny'},
+    'Goods Receiving':{Process:view?'allow':'deny'},'Inventory Adjustments':{Edit:view?'allow':'deny'}}});
   const app=initClient({projectId:testProjectId,apiKey:'demo-key',authDomain:testProjectId+'.firebaseapp.com'},'inventory-user-'+clients.length);
   clients.push(app);const a=clientAuth(app);
   a.tenantId=(auth as unknown as {tenantId:string}).tenantId;
@@ -41,8 +42,10 @@ const app=express();app.use(express.json());
 app.use('/api/managed-inventory',createManagedInventoryRouter({database:()=>db,resolveIdentity:t=>identity.resolveToken(t)}));
 const server=app.listen(0,'127.0.0.1');await once(server,'listening');
 const port=(server.address() as AddressInfo).port;
-async function call(method:string,path:string,token?:string){
-  const r=await fetch('http://127.0.0.1:'+port+'/api/managed-inventory'+path,{method,headers:token?{Authorization:'Bearer '+token}:{}});
+async function call(method:string,path:string,token?:string,body?:unknown){
+  const r=await fetch('http://127.0.0.1:'+port+'/api/managed-inventory'+path,{method,
+    headers:{...(token?{Authorization:'Bearer '+token}:{}),...(body?{'Content-Type':'application/json'}:{})},
+    ...(body?{body:JSON.stringify(body)}:{})});
   return {status:r.status,data:await r.json()};
 }
 try{
@@ -66,6 +69,32 @@ try{
   assert.equal((await call('GET','/',other.token)).data.items[0].id,'ITEM-2');
   assert.equal((await call('POST','/',owner.token)).status,405);
   assert.equal((await inventory.doc('ITEM-1').get()).data()?.currentQuantity,5);
+  const receipt={operationId:'RECEIPT-001',requestNumber:'PO-123',
+    itemsReceived:[{productId:'ITEM-1',quantityReceived:3,notes:'Emulator receipt'}]};
+  assert.equal((await call('POST','/receipts',denied.token,receipt)).status,403);
+  assert.equal((await call('POST','/receipts',other.token,receipt)).status,403);
+  const posted=await call('POST','/receipts',owner.token,receipt);
+  assert.equal(posted.status,200);
+  assert.equal(posted.data.duplicate,false);
+  assert.equal((await inventory.doc('ITEM-1').get()).data()?.currentQuantity,8);
+  const duplicate=await call('POST','/receipts',owner.token,receipt);
+  assert.equal(duplicate.status,200);
+  assert.equal(duplicate.data.duplicate,true);
+  assert.equal((await inventory.doc('ITEM-1').get()).data()?.currentQuantity,8);
+  const adj={operationId:'ADJUST-001',productId:'ITEM-1',expectedQuantity:8,
+    newQuantity:6,notes:'Test adjustment'};
+  assert.equal((await call('POST','/adjustments',owner.token,
+    {...adj,expectedQuantity:5})).status,409);
+  assert.equal((await call('POST','/adjustments',owner.token,adj)).status,200);
+  assert.equal((await call('POST','/adjustments',owner.token,adj)).data.duplicate,true);
+  assert.equal((await inventory.doc('ITEM-1').get()).data()?.currentQuantity,6);
+  const movements=await history.where('productId','==','ITEM-1').get();
+  assert.equal(movements.size,3); // original + receipt + adjustment
+  const received=movements.docs.find(d=>d.data().movementType==='Received')?.data();
+  const adjusted=movements.docs.find(d=>d.data().movementType==='Adjusted')?.data();
+  assert.deepEqual([received?.beforeQuantity,received?.afterQuantity],[5,8]);
+  assert.deepEqual([adjusted?.beforeQuantity,adjusted?.afterQuantity],[8,6]);
+  console.log('PASS: atomic receipts and adjustments preserve history, enforce branch and idempotency');
   await db.doc('userPermissionOverrides/'+owner.id).update({'permissions.Inventory.View':'deny'});
   assert.equal((await call('GET','/',owner.token)).status,403);
   await db.doc('authUserLinks/'+other.uid).update({active:false});
