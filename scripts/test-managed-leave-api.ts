@@ -54,6 +54,9 @@ try {
   const employees=db.collection(ROOT+'/data/employees');
   await employees.doc('EMP-001').set({id:'EMP-001',name:'Test',surname:'Worker',role:'Artisan',firebaseUid:worker.uid,branchId:'BR-001'});
   await employees.doc('EMP-002').set({id:'EMP-002',name:'Other',surname:'Worker',role:'Artisan',firebaseUid:other.uid,branchId:'BR-002'});
+  const assignments=db.collection('artifacts/timbersmith-terminal-v1/private/clocking/employee_branches');
+  await assignments.doc('EMP-001').set({employeeId:'EMP-001',branchId:'BR-001',active:true});
+  await assignments.doc('EMP-002').set({employeeId:'EMP-002',branchId:'BR-002',active:true});
   const input={employeeId:'EMP-001',leaveType:'Annual Leave',startDate:'2026-12-14',
     endDate:'2026-12-16',reason:'Isolated test request',attachmentName:null};
   assert.equal(managedWorkingDays(input.startDate,input.endDate),3);
