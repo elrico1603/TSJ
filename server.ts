@@ -13,6 +13,7 @@ import { sessionStore } from './server/sessionStore';
 import { createNotificationDeliveryRouter, notificationDeliveryEnabled } from './server/notificationDelivery';
 import { createGlobalNotificationsRouter, globalNotificationsApiEnabled } from './server/globalNotificationsRouter';
 import { createManagedKanbanRouter, managedKanbanEnabled } from './server/managedKanbanRouter';
+import { createManagedLeaveRouter, managedLeaveEnabled } from './server/managedLeaveRouter';
 import { createManagedUserRouter, managedUserApiEnabled } from './server/managedUserRouter';
 import { createClockingRouter, clockingApiEnabled } from './server/managedClockingRouter';
 import { createFaceProfileRouter, faceProfileApiEnabled } from './server/faceProfiles/router';
@@ -96,6 +97,7 @@ async function startServer() {
     if (req.path === '/health' || req.path.startsWith('/managed-users/') ||
         (globalNotificationsApiEnabled() && req.path.startsWith('/global-notifications')) ||
         (managedKanbanEnabled() && req.path.startsWith('/managed-kanban')) ||
+        (managedLeaveEnabled() && req.path.startsWith('/managed-leave')) ||
         (faceProfileApiEnabled() && req.path.startsWith('/face-profiles/')) ||
         (clockTestApiEnabled && ['/clocking/test-device-status','/clocking/test-replay'].includes(req.path))) return next();
     return res.status(403).json({error:'Local PC test: production integrations are disabled.'});
@@ -104,6 +106,7 @@ async function startServer() {
   if (notificationDeliveryEnabled()) app.use('/api/notifications', createNotificationDeliveryRouter());
   if (globalNotificationsApiEnabled()) app.use('/api/global-notifications', createGlobalNotificationsRouter());
   if (managedKanbanEnabled()) app.use('/api/managed-kanban', createManagedKanbanRouter());
+  if (managedLeaveEnabled()) app.use('/api/managed-leave', createManagedLeaveRouter());
 
   if (managedUserApiEnabled()) app.use('/api/managed-users', createManagedUserRouter());
   // Strictly opt-in managed Clocking API; the existing production client is unchanged.
