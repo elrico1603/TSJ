@@ -4,6 +4,7 @@
  */
 import { testProjectId, isolatedAuth } from './emulator-test-project';
 import assert from 'node:assert/strict';
+import { once } from 'node:events';
 import express from 'express';
 import type { AddressInfo } from 'node:net';
 import { initializeApp, deleteApp } from 'firebase-admin/app';
@@ -59,6 +60,7 @@ app.use('/api/global-notifications',createGlobalNotificationsRouter({
   resolveIdentity:(token)=>identity.resolveToken(token)
 }));
 const server=app.listen(0,'127.0.0.1');
+await once(server,'listening');
 const port=(server.address() as AddressInfo).port;
 const request=async(method:string,path:string,token?:string,body?:unknown)=>{
   const res=await fetch('http://127.0.0.1:'+port+'/api/global-notifications'+path,{
