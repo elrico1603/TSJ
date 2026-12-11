@@ -3,7 +3,7 @@ import { db, APP_ID_PATH, auth, MANAGED_FIREBASE_ENABLED } from '../firebase';
 const env=(import.meta as unknown as {env?:Record<string,string>}).env||{};
 const managedInventoryCache=new Map<string,InventoryItem[]>();
 const managedHistoryCache=new Map<string,InventoryHistoryItem[]>();
-async function inventoryBackend(path:string):Promise<any>{
+async function inventoryBackend(path:string,method:'GET'|'POST'='GET',body?:unknown):Promise<any>{
   if(!MANAGED_FIREBASE_ENABLED||env.VITE_TSJ_MANAGED_INVENTORY_API_ENABLED!=='true')throw Error('Verified inventory API is not enabled.');
   const user=auth.currentUser;
   if(!user||user.isAnonymous)throw Error('Verified Firebase sign-in required.');
@@ -11,7 +11,9 @@ async function inventoryBackend(path:string):Promise<any>{
   if(!(env.VITE_TSJ_LOCAL_PC_TEST==='true'&&base==='http://127.0.0.1:3000')&&
      !/^https:\/\/[^/]+$/.test(base))throw Error('HTTPS Inventory API required.');
   const token=await user.getIdToken();
-  const response=await fetch(base+'/api/managed-inventory'+path,{cache:'no-store',headers:{Authorization:'Bearer '+token}});
+  const response=await fetch(base+'/api/managed-inventory'+path,{method,cache:'no-store',
+    headers:{Authorization:'Bearer '+token,...(body===undefined?{}:{'Content-Type':'application/json'})},
+    ...(body===undefined?{}:{body:JSON.stringify(body)})});
   const data=await response.json().catch(()=>null);
   if(!response.ok||!data)throw Error(data?.error||'Inventory read unavailable.');
   return data;
@@ -167,7 +169,17 @@ export const inventoryService = {
     }[];
     performedBy: string;
   }): Promise<{ updatedProductsCount: number; totalUnitsReceived: number }> {
-    if(MANAGED_FIREBASE_ENABLED)throw Error('Managed goods receipts require verified atomic stock-and-history backend before activation.');
+    if(MANAGED_FIREBASE_ENABLED){
+      // A stable operationId must be supplied by the approved receiving UI to
+      // survive retries safely; never silently generate one per retry.
+      const operationId=(params as typeof params & {operationId?:string}).operationId;
+      if(!operationId)throw Error('Goods receipt requires a stable operation ID for retry safety.');
+      const result=await inventoryBackend('/receipts','POST',{
+        operationId,requestNumber:params.requestNumber,itemsReceived:params.itemsReceived
+      });
+      if(result.success!==true)throw Error('Inventory receipt was not committed.');
+      return {updatedProductsCount:result.updatedProductsCount,totalUnitsReceived:result.totalUnitsReceived};
+    }
     const currentInventory = this.getLocalInventory();
     const currentHistory = this.getLocalInventoryHistory();
 
@@ -338,7 +350,17 @@ export const inventoryService = {
     performedBy: string;
     notes: string;
   }): Promise<void> {
-    if(MANAGED_FIREBASE_ENABLED)throw Error('Managed stock adjustment requires verified transactional backend before activation.');
+    if(MANAGED_FIREBASE_ENABLED){
+      const extra=params as typeof params & {operationId?:string;expectedQuantity?:number};
+      if(!extra.operationId||!Number.isSafeInteger(extra.expectedQuantity))
+        throw Error('Stock adjustment requires a stable operation ID and confirmed starting quantity.');
+      const result=await inventoryBackend('/adjustments','POST',{
+        operationId:extra.operationId,productId:params.productId,
+        expectedQuantity:extra.expectedQuantity,newQuantity:params.newQuantity,notes:params.notes
+      });
+      if(result.success!==true)throw Error('Inventory adjustment was not committed.');
+      return;
+    }
     const currentInventory = this.getLocalInventory();
     const invIndex = currentInventory.findIndex(i => i.productId === params.productId || i.id === params.productId);
     if (invIndex === -1) throw new Error('Product not found in inventory');
