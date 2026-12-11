@@ -364,6 +364,8 @@ export default function App() {
   // Clocking, Time off and Money Borrowing parameters
   const [lastClockResult, setLastClockResult] = useState<string | null>(null);
   const [personalPinInput, setPersonalPinInput] = useState('');
+  // Short-lived managed PIN, scoped to the selected employee; never persisted.
+  const managedClockPinRef = useRef<{employeeId:string;pin:string}|null>(null);
   const [personalPinError, setPersonalPinError] = useState(false);
   const [pendingAction, setPendingAction] = useState('normal');
 
@@ -1519,22 +1521,25 @@ TS Joinery Kanban System`
     const isPilotPin = isClockPilotLocalhost() && pilotClockEmployeeId === selectedEmployee.id;
     // In the isolated owner-profile pilot, enforce the exact existing PIN.
     // Legacy production authentication remains unchanged until separately reviewed.
-    const isValid = isPilotPin
-      ? Boolean(expectedCode && String(pinStr) === String(expectedCode))
-      : Boolean(
-        (expectedCode && String(pinStr) === String(expectedCode)) ||
-        pinStr === '1234' ||
-        pinStr === '0000' ||
-        pinStr === '1001'
-      );
+    const isValid = MANAGED_FIREBASE_ENABLED
+      ? /^[0-9]{4}$/.test(pinStr) // Server verifies actual PIN at event commit.
+      : isPilotPin
+        ? Boolean(expectedCode && String(pinStr) === String(expectedCode))
+        : Boolean(
+          (expectedCode && String(pinStr) === String(expectedCode)) ||
+          pinStr === '1234' ||
+          pinStr === '0000' ||
+          pinStr === '1001'
+        );
 
     // Never log the full Employee object: it contains the existing secret PIN and personal data.
     console.log('[CLOCKING FLOW] Selected employee ID:', selectedEmployee.id);
     console.log('[CLOCKING FLOW] Employer verification started');
-    console.log('[CLOCKING FLOW] Password verification result:', isValid ? 'SUCCESS' : 'FAILED');
+    console.log('[CLOCKING FLOW] PIN format / legacy validation:', isValid ? 'ACCEPTED' : 'REJECTED');
 
     if (isValid) {
-      console.log('[CLOCKING FLOW] Employer verification SUCCESS');
+      if (MANAGED_FIREBASE_ENABLED) managedClockPinRef.current={employeeId:selectedEmployee.id,pin:pinStr};
+      console.log('[CLOCKING FLOW] PIN input accepted; managed backend verifies PIN on save');
       console.log('[CLOCKING FLOW] Setting employee action view');
       setPersonalPinInput('');
       setPersonalPinError(false);
@@ -1548,6 +1553,7 @@ TS Joinery Kanban System`
         console.log('[CLOCKING FLOW] Current view after verification: emp_home');
       }
     } else {
+      managedClockPinRef.current=null;
       setPersonalPinError(true);
       handleClockFail();
       setTimeout(() => {
@@ -2231,7 +2237,8 @@ TS Joinery Kanban System`
         await submitManagedClockingEvent({
           eventId: crypto.randomUUID(),
           employeeId: emp.id,
-          personalPin: personalPinInput,
+          personalPin: managedClockPinRef.current?.employeeId===emp.id
+            ? managedClockPinRef.current.pin : '',
           expectedStatus: emp.status as 'In'|'Out'|'Break',
           expectedShiftCount: (emp.shifts || []).length,
           update: updateData
@@ -2292,6 +2299,7 @@ TS Joinery Kanban System`
       setSelectedEmployee(null);
       setPendingAction('normal');
     } finally {
+      managedClockPinRef.current=null;
       clockSaveInFlight.current = false;
     }
   };
