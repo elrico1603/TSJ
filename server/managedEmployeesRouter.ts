@@ -87,6 +87,24 @@ export function createManagedEmployeesRouter(deps:EmployeeDeps={}):Router{
       return res.json({employee:safe});
     }catch(e){return fail(res,e);}
   });
+  router.get('/:employeeId/edit',async(req,res)=>{
+    try{
+      const {db,branchId}=await actor(req,'Edit');
+      const employeeId=req.params.employeeId;
+      if(!id(employeeId))throw Error('BAD_INPUT');
+      await verifiedEmployee(db,branchId,employeeId);
+      const doc=await db.collection(EMPLOYEES).doc(employeeId).get();
+      const data=doc.data()||{};
+      const detail:Record<string,unknown>={id:employeeId};
+      // Only managers with Employer Registration Edit may retrieve these PII
+      // fields. Never return PINs, clock credentials, wages or history.
+      for(const key of ['name','surname','address','idNumber','taxNumber',
+        'uifNumber','contactNumber','dateStarted','photo']){
+        if(data[key]!==undefined)detail[key]=data[key];
+      }
+      return res.json({employee:detail});
+    }catch(e){return fail(res,e);}
+  });
   const PROFILE_FIELDS=['name','surname','address','idNumber','taxNumber',
     'uifNumber','contactNumber','personalCode','dateStarted','photo'] as const;
   function validatedProfile(payload:unknown){
