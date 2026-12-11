@@ -7,9 +7,10 @@
  * client-provided permission can grant access.
  */
 import { Router } from 'express';
+import type { Firestore } from 'firebase-admin/firestore';
 import { randomUUID } from 'node:crypto';
 import { getServerFirestore, isolatedFirebase } from './firebaseAdmin';
-import { firebaseIdentityService } from './firebaseIdentityService';
+import { firebaseIdentityService, type ResolvedIdentity } from './firebaseIdentityService';
 
 const COLLECTION='artifacts/timbersmith-terminal-v1/public/notifications/items';
 const validId=(x:unknown):x is string=>typeof x==='string'&&/^[a-zA-Z0-9_-]{1,128}$/.test(x);
@@ -42,7 +43,11 @@ export function validateGlobalNotification(input:unknown):Record<string,unknown>
   };
 }
 
-export function createGlobalNotificationsRouter():Router {
+export interface GlobalNotificationDependencies {
+  database?: () => Firestore;
+  resolveIdentity?: (token:string) => Promise<ResolvedIdentity>;
+}
+export function createGlobalNotificationsRouter(deps:GlobalNotificationDependencies={}):Router {
   const router=Router();
   router.use((_req,res,next)=>{
     res.setHeader('Cache-Control','no-store');
@@ -52,9 +57,9 @@ export function createGlobalNotificationsRouter():Router {
   async function actor(req:any,action:'View'|'Create'|'Edit'|'Delete') {
     const token=/^Bearer ([^\s]+)$/.exec(req.headers.authorization||'')?.[1];
     if(!token||token.length>8192)throw new Error('UNAUTHORIZED');
-    const identity=await firebaseIdentityService.resolveToken(token).catch(()=>null);
+    const identity=await (deps.resolveIdentity || ((t:string)=>firebaseIdentityService.resolveToken(t)))(token).catch(()=>null);
     if(!identity)throw new Error('UNAUTHORIZED');
-    const db=getServerFirestore();
+    const db=(deps.database || getServerFirestore)();
     const snap=await db.collection('userPermissionOverrides').doc(identity.profileId).get();
     const override=snap.data();
     if(!override||override.userId!==identity.profileId||
