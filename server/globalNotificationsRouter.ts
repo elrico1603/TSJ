@@ -95,7 +95,7 @@ export function createGlobalNotificationsRouter(deps:GlobalNotificationDependenc
     try{
       const db=await actor(req,'View');
       const snap=await db.collection(COLLECTION).limit(200).get();
-      const {email,role,canManageAll}=req.verifiedNotificationActor as {
+      const {email,role,canManageAll}=(req as any).verifiedNotificationActor as {
         email:string;role:string;canManageAll:boolean
       };
       const notifications=snap.docs.map(d=>({...d.data(),id:d.id}))
