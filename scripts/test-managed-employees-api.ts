@@ -92,13 +92,17 @@ try{
   await ref.update({shifts:[{id:'SHIFT-1',hours:8}],breaks:[{id:'TEA-1'}],
     history:[{id:'ATT-1'}],hourlyRate:'75.00',pin:'1234',clockPin:'9876'});
   assert.equal((await write('/'+id+'/profile',viewer.token,{profile:{
-    name:'Changed',surname:'Employee',shifts:[]}})).status,200);
+    name:'Changed',surname:'Employee',shifts:[],personalCode:'ATTACK-CODE'}})).status,200);
   const afterEdit=(await ref.get()).data()!;
   assert.equal(afterEdit.name,'Changed');
   assert.equal(afterEdit.shifts.length,1);
   assert.equal(afterEdit.breaks.length,1);
   assert.equal(afterEdit.hourlyRate,'75.00');
   assert.equal(afterEdit.pin,'1234');
+  assert.equal(afterEdit.personalCode,'TEST-0001');
+  await ref.update({status:'In',isClockedIn:true});
+  assert.equal((await write('/'+id+'/archive',viewer.token,{reason:'Attempt active archive'})).status,409);
+  await ref.update({status:'Out',isClockedIn:false});
   assert.equal((await write('/'+id+'/archive',denied.token,{reason:'Test'})).status,403);
   assert.equal((await write('/'+id+'/archive',viewer.token,{reason:'Test archive'})).status,200);
   const archived=(await ref.get()).data()!;
