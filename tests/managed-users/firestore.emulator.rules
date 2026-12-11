@@ -54,6 +54,10 @@ service cloud.firestore {
       allow read: if permitted('Notifications','View');
       allow write: if false;
     }
+    // Legacy global notifications are protected through the server adapter.
+    match /artifacts/timbersmith-terminal-v1/public/notifications/items/{id} {
+      allow read, write: if false;
+    }
     // Each authenticated employee can read only their own inbox.
     // All notification delivery and inbox mutations use the protected server.
     match /artifacts/timbersmith-terminal-v1/users/{id}/notifications/{notificationId} {
