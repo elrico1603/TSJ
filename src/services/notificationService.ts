@@ -13,8 +13,8 @@ async function globalNotificationApi(path:string,method:'GET'|'POST'|'DELETE',da
   const user=auth.currentUser;
   if(!user||user.isAnonymous)throw new Error('Verified Firebase sign-in is required.');
   const token=await user.getIdToken();
-  const base=String(env.VITE_TSJ_MANAGED_USER_API_BASE_URL||'').replace(/\\/+$/,'');
-  if(!base||!/^https:\\/\\/[^/]+$/.test(base)) {
+  const base=String(env.VITE_TSJ_MANAGED_USER_API_BASE_URL||'').replace(/\/+$/,'');
+  if(!base||!/^https:\/\/[^/]+$/.test(base)) {
     if(!(env.VITE_TSJ_LOCAL_PC_TEST==='true'&&base==='http://127.0.0.1:3000'))
       throw new Error('A verified HTTPS notification API URL is required.');
   }
