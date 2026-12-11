@@ -21,7 +21,8 @@ if(process.env.FIRESTORE_EMULATOR_HOST!=='127.0.0.1:8085'||
 process.env.TSJ_GLOBAL_NOTIFICATIONS_API_ENABLED='true';
 const adminApp=initializeApp({projectId:testProjectId},'global-notification-test');
 const db=getFirestore(adminApp);
-const auth=await isolatedAuth(testProjectId);
+// Use the same isolated Auth tenant project as the already-passing managed rules suite.
+const auth=await isolatedAuth('timbersmith-staging');
 const clientApps:ReturnType<typeof initClient>[]=[];
 const profiles='artifacts/timbersmith-terminal-v1/private/users/active';
 const records='artifacts/timbersmith-terminal-v1/public/notifications/items';
