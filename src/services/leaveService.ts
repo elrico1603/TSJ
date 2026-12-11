@@ -212,8 +212,9 @@ export const leaveService = {
       }
     }
 
-    // 3. Global Notification Centre alert
-    await notificationService.addNotification({
+    // 3. Global Notification Centre alert. A notification failure must never
+    // make a committed managed leave request appear uncommitted.
+    try { await notificationService.addNotification({
       category: 'leave_request',
       categoryLabel: 'Leave Requests',
       title: `Leave Application: ${newRequest.employeeName} ${newRequest.employeeSurname}`,
@@ -225,7 +226,10 @@ export const leaveService = {
       targetEmails: ['frans@tsjoinery.co.za', 'janah@tsjoinery.co.za'],
       targetRoles: ['Admin', 'Supervisor', 'HR'],
       metadata: { leaveRequestId: uniqueId, employeeId: data.employee.id }
-    });
+    }); } catch(error) {
+      if(!MANAGED_FIREBASE_ENABLED)throw error;
+      console.warn('Leave saved, but protected manager notification could not be dispatched.',error);
+    }
 
     // 4. Create mailto link for direct manager email dispatch
     const mailToRecipients = ['frans@tsjoinery.co.za', 'janah@tsjoinery.co.za'].join(',');
