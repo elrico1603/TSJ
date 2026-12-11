@@ -71,6 +71,28 @@ export async function readBranchEmployees(db:Firestore,actor:ClockingActor) {
     return result;
   });
 }
+/** Read-only PIN verification; never returns the secret or employee payroll. */
+export async function verifyBranchEmployeePin(
+  db:Firestore,actor:ClockingActor,employeeId:string,pin:string
+):Promise<boolean>{
+  if(!actor.canView||!actor.canProcess)throw new Error('CLOCKING_ACCESS_DENIED');
+  if(!safeId(employeeId)||!/^[0-9]{4}$/.test(pin))
+    throw new Error('CLOCKING_INVALID_COMMAND');
+  const [assignment,employee]=await Promise.all([
+    db.collection(ASSIGNMENTS_PATH).doc(employeeId).get(),
+    db.collection(EMPLOYEES_PATH).doc(employeeId).get()
+  ]);
+  if(!assignment.exists||assignment.data()?.active!==true||
+     assignment.data()?.employeeId!==employeeId||
+     assignment.data()?.branchId!==actor.branchId||
+     !employee.exists||employee.data()?.isArchived===true||
+     employee.data()?.status==='Archived'||
+     (employee.data()?.branchId && employee.data()?.branchId!==actor.branchId))
+    throw new Error('CLOCKING_ACCESS_DENIED');
+  if(!validEmployeePin(employee.data()!,pin))
+    throw new Error('CLOCKING_EMPLOYEE_PIN_INVALID');
+  return true;
+}
 export interface ClockingCommand {
   eventId:string;
   employeeId:string;
@@ -149,6 +171,14 @@ export function createClockingRouter() {
   router.get('/employees',async(req,res)=>{
     try{return res.json({employees:await readBranchEmployees(getServerFirestore(),await actor(req))});}
     catch(e){return fail(res,e);}
+  });
+  router.post('/verify-pin',async(req,res)=>{
+    try{
+      const verified=await verifyBranchEmployeePin(
+        getServerFirestore(),await actor(req),req.body?.employeeId,req.body?.personalPin
+      );
+      return res.json({verified});
+    }catch(e){return fail(res,e);}
   });
   router.post('/events',async(req,res)=>{
     try{return res.json(await commitClockingEvent(getServerFirestore(),await actor(req),req.body));}
