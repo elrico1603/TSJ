@@ -1,5 +1,22 @@
 import firebase from 'firebase/compat/app';
-import { db, APP_ID_PATH } from '../firebase';
+import { db, APP_ID_PATH, auth, MANAGED_FIREBASE_ENABLED } from '../firebase';
+const env=(import.meta as unknown as {env?:Record<string,string>}).env||{};
+const managedInventoryCache=new Map<string,InventoryItem[]>();
+const managedHistoryCache=new Map<string,InventoryHistoryItem[]>();
+async function inventoryBackend(path:string):Promise<any>{
+  if(!MANAGED_FIREBASE_ENABLED||env.VITE_TSJ_MANAGED_INVENTORY_API_ENABLED!=='true')throw Error('Verified inventory API is not enabled.');
+  const user=auth.currentUser;
+  if(!user||user.isAnonymous)throw Error('Verified Firebase sign-in required.');
+  const base=String(env.VITE_TSJ_MANAGED_USER_API_BASE_URL||'').replace(/\/+$/,'');
+  if(!(env.VITE_TSJ_LOCAL_PC_TEST==='true'&&base==='http://127.0.0.1:3000')&&
+     !/^https:\/\/[^/]+$/.test(base))throw Error('HTTPS Inventory API required.');
+  const token=await user.getIdToken();
+  const response=await fetch(base+'/api/managed-inventory'+path,{cache:'no-store',headers:{Authorization:'Bearer '+token}});
+  const data=await response.json().catch(()=>null);
+  if(!response.ok||!data)throw Error(data?.error||'Inventory read unavailable.');
+  return data;
+}
+
 import { InventoryItem, InventoryHistoryItem } from '../types';
 import { notificationService } from './notificationService';
 
@@ -72,6 +89,10 @@ const INITIAL_SAMPLE_INVENTORY: InventoryItem[] = [
 
 export const inventoryService = {
   getLocalInventory(): InventoryItem[] {
+    if(MANAGED_FIREBASE_ENABLED){
+      const uid=auth.currentUser?.uid;
+      return uid?(managedInventoryCache.get(uid)||[]):[];
+    }
     try {
       const stored = localStorage.getItem(INVENTORY_STORAGE_KEY);
       if (stored) {
@@ -87,6 +108,11 @@ export const inventoryService = {
   },
 
   saveLocalInventory(items: InventoryItem[]): void {
+    if(MANAGED_FIREBASE_ENABLED){
+      const uid=auth.currentUser?.uid;
+      if(uid)managedInventoryCache.set(uid,items);
+      return;
+    }
     try {
       localStorage.setItem(INVENTORY_STORAGE_KEY, JSON.stringify(items));
     } catch (e) {
@@ -95,6 +121,10 @@ export const inventoryService = {
   },
 
   getLocalInventoryHistory(): InventoryHistoryItem[] {
+    if(MANAGED_FIREBASE_ENABLED){
+      const uid=auth.currentUser?.uid;
+      return uid?(managedHistoryCache.get(uid)||[]):[];
+    }
     try {
       const stored = localStorage.getItem(INVENTORY_HISTORY_STORAGE_KEY);
       if (stored) {
@@ -108,6 +138,11 @@ export const inventoryService = {
   },
 
   saveLocalInventoryHistory(items: InventoryHistoryItem[]): void {
+    if(MANAGED_FIREBASE_ENABLED){
+      const uid=auth.currentUser?.uid;
+      if(uid)managedHistoryCache.set(uid,items);
+      return;
+    }
     try {
       localStorage.setItem(INVENTORY_HISTORY_STORAGE_KEY, JSON.stringify(items));
     } catch (e) {
@@ -132,6 +167,7 @@ export const inventoryService = {
     }[];
     performedBy: string;
   }): Promise<{ updatedProductsCount: number; totalUnitsReceived: number }> {
+    if(MANAGED_FIREBASE_ENABLED)throw Error('Managed goods receipts require verified atomic stock-and-history backend before activation.');
     const currentInventory = this.getLocalInventory();
     const currentHistory = this.getLocalInventoryHistory();
 
@@ -302,6 +338,7 @@ export const inventoryService = {
     performedBy: string;
     notes: string;
   }): Promise<void> {
+    if(MANAGED_FIREBASE_ENABLED)throw Error('Managed stock adjustment requires verified transactional backend before activation.');
     const currentInventory = this.getLocalInventory();
     const invIndex = currentInventory.findIndex(i => i.productId === params.productId || i.id === params.productId);
     if (invIndex === -1) throw new Error('Product not found in inventory');
@@ -378,6 +415,19 @@ export const inventoryService = {
   subscribeInventory(callback: (items: InventoryItem[]) => void) {
     inventoryListeners.add(callback);
     callback(this.getLocalInventory());
+    if(MANAGED_FIREBASE_ENABLED){
+      let alive=true;
+      const refresh=async()=>{const uid=auth.currentUser?.uid;
+        try{const result=await inventoryBackend('/');
+          if(!alive||!uid||uid!==auth.currentUser?.uid)return;
+          const items=(Array.isArray(result.items)?result.items:[]) as InventoryItem[];
+          this.saveLocalInventory(items);notifyInventoryListeners(items);
+        }catch(err){console.warn('Protected inventory refresh unavailable:',err);}
+      };
+      void refresh();
+      const timer=setInterval(()=>{void refresh();},30000);
+      return ()=>{alive=false;clearInterval(timer);inventoryListeners.delete(callback);};
+    }
 
     let unsub: (() => void) | null = null;
     if (db && APP_ID_PATH) {
@@ -415,6 +465,19 @@ export const inventoryService = {
   subscribeInventoryHistory(callback: (items: InventoryHistoryItem[]) => void) {
     historyListeners.add(callback);
     callback(this.getLocalInventoryHistory());
+    if(MANAGED_FIREBASE_ENABLED){
+      let alive=true;
+      const refresh=async()=>{const uid=auth.currentUser?.uid;
+        try{const result=await inventoryBackend('/history');
+          if(!alive||!uid||uid!==auth.currentUser?.uid)return;
+          const items=(Array.isArray(result.history)?result.history:[]) as InventoryHistoryItem[];
+          this.saveLocalInventoryHistory(items);notifyHistoryListeners(items);
+        }catch(err){console.warn('Protected inventory history refresh unavailable:',err);}
+      };
+      void refresh();
+      const timer=setInterval(()=>{void refresh();},30000);
+      return ()=>{alive=false;clearInterval(timer);historyListeners.delete(callback);};
+    }
 
     let unsub: (() => void) | null = null;
     if (db && APP_ID_PATH) {
