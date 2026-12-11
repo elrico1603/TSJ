@@ -80,6 +80,8 @@ try{
   const duplicate=await call('POST','/receipts',owner.token,receipt);
   assert.equal(duplicate.status,200);
   assert.equal(duplicate.data.duplicate,true);
+  assert.equal((await call('POST','/receipts',owner.token,{...receipt,
+    itemsReceived:[{productId:'ITEM-1',quantityReceived:30}]})).status,409);
   assert.equal((await inventory.doc('ITEM-1').get()).data()?.currentQuantity,8);
   const adj={operationId:'ADJUST-001',productId:'ITEM-1',expectedQuantity:8,
     newQuantity:6,notes:'Test adjustment'};
@@ -87,6 +89,7 @@ try{
     {...adj,expectedQuantity:5})).status,409);
   assert.equal((await call('POST','/adjustments',owner.token,adj)).status,200);
   assert.equal((await call('POST','/adjustments',owner.token,adj)).data.duplicate,true);
+  assert.equal((await call('POST','/adjustments',owner.token,{...adj,notes:'Different replay'})).status,409);
   assert.equal((await inventory.doc('ITEM-1').get()).data()?.currentQuantity,6);
   const movements=await history.where('productId','==','ITEM-1').get();
   assert.equal(movements.size,3); // original + receipt + adjustment
