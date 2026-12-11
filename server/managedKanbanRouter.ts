@@ -65,8 +65,8 @@ export function createManagedKanbanRouter(deps:KanbanDeps={}):Router{
     const snap=await db.collection('userPermissionOverrides').doc(identity.profileId).get();
     const o=snap.data();
     if(!o||o.userId!==identity.profileId||o.userEmail!==identity.email||
-       !permission(o.permissions?.['Kanban Designer']?.[action]))throw Error('FORBIDDEN');
-    return {db,identity};
+       !permission(o.permissions?.['Kanban Designer']?.[action])||!validId(o.branchId))throw Error('FORBIDDEN');
+    return {db,identity,branchId:o.branchId as string};
   }
   function fail(res:Response,e:unknown){
     const message=e instanceof Error?e.message:'';
@@ -78,22 +78,24 @@ export function createManagedKanbanRouter(deps:KanbanDeps={}):Router{
   }
   router.get('/',async(req,res)=>{
     try {
-      const {db}=await authorize(req,'View');
-      const snap=await db.collection(PATH).limit(500).get();
+      const {db,branchId}=await authorize(req,'View');
+      const snap=await db.collection(PATH).where('branchId','==',branchId).limit(500).get();
       return res.json({cards:snap.docs.map(d=>({...d.data(),id:d.id}))});
     }catch(e){return fail(res,e);}
   });
   router.get('/:id',async(req,res)=>{
     try {
-      const {db}=await authorize(req,'View');
+      const {db,branchId}=await authorize(req,'View');
       if(!validId(req.params.id))throw Error('BAD_INPUT');
       const coll=db.collection(PATH);
       const direct=await coll.doc(req.params.id).get();
-      if(direct.exists)return res.json({card:{...direct.data(),id:direct.id}});
+      if(direct.exists&&direct.data()?.branchId===branchId)return res.json({card:{...direct.data(),id:direct.id}});
       const nested=await coll.where('cardData.kanbanId','==',req.params.id).limit(1).get();
-      if(!nested.empty)return res.json({card:{...nested.docs[0].data(),id:nested.docs[0].id}});
+      const nestedMatch=nested.docs.find(d=>d.data().branchId===branchId);
+      if(nestedMatch)return res.json({card:{...nestedMatch.data(),id:nestedMatch.id}});
       const legacy=await coll.where('kanbanId','==',req.params.id).limit(1).get();
-      if(!legacy.empty)return res.json({card:{...legacy.docs[0].data(),id:legacy.docs[0].id}});
+      const legacyMatch=legacy.docs.find(d=>d.data().branchId===branchId);
+      if(legacyMatch)return res.json({card:{...legacyMatch.data(),id:legacyMatch.id}});
       throw Error('NOT_FOUND');
     }catch(e){return fail(res,e);}
   });
@@ -102,7 +104,7 @@ export function createManagedKanbanRouter(deps:KanbanDeps={}):Router{
       const data=parseKanbanCard(req.body?.card);
       if(!data)throw Error('BAD_INPUT');
       const id=req.body?.id;
-      const {db,identity}=await authorize(req,id?'Edit':'Create');
+      const {db,identity,branchId}=await authorize(req,id?'Edit':'Create');
       if(id!==undefined && (!validId(id)))throw Error('BAD_INPUT');
       const now=new Date().toISOString();
       const d=data as any,loc=d.location as {letter:string;number:string;colour:string};
@@ -120,11 +122,12 @@ export function createManagedKanbanRouter(deps:KanbanDeps={}):Router{
       const ref=id?db.collection(PATH).doc(id):db.collection(PATH).doc();
       await db.runTransaction(async tx=>{
         const previous=await tx.get(ref);
-        if(id&&!previous.exists)throw Error('NOT_FOUND');
+        if(id&&(!previous.exists||previous.data()?.branchId!==branchId))throw Error('FORBIDDEN');
         const stored=previous.data()||{};
         const oldData=stored.cardData||{};
         tx.set(ref,{
           ...(id?{}:{id:ref.id,createdAt:now}),
+          branchId,
           templateId:d.activeTemplateId||'',
           cardData:{
             ...cardData,
@@ -138,12 +141,12 @@ export function createManagedKanbanRouter(deps:KanbanDeps={}):Router{
   });
   router.delete('/:id',async(req,res)=>{
     try{
-      const {db}=await authorize(req,'Delete');
+      const {db,branchId}=await authorize(req,'Delete');
       if(!validId(req.params.id))throw Error('BAD_INPUT');
       const ref=db.collection(PATH).doc(req.params.id);
       await db.runTransaction(async tx=>{
         const snap=await tx.get(ref);
-        if(!snap.exists)throw Error('NOT_FOUND');
+        if(!snap.exists||snap.data()?.branchId!==branchId)throw Error('FORBIDDEN');
         tx.delete(ref);
       });
       return res.json({success:true});
