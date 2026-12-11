@@ -47,6 +47,18 @@ export interface GlobalNotificationDependencies {
   database?: () => Firestore;
   resolveIdentity?: (token:string) => Promise<ResolvedIdentity>;
 }
+/** Recipient filtering is enforced server-side; UI filtering is not authorization. */
+export function visibleGlobalNotification(
+  record:Record<string,unknown>,email:string,role:string,canManageAll:boolean
+):boolean {
+  if(canManageAll)return true;
+  const emails=Array.isArray(record.targetEmails)?record.targetEmails.filter(x=>typeof x==='string') as string[]:[];
+  const roles=Array.isArray(record.targetRoles)?record.targetRoles.filter(x=>typeof x==='string') as string[]:[];
+  if(emails.some(e=>e.trim().toLowerCase()===email.toLowerCase()))return true;
+  if(roles.length>0)return roles.includes(role);
+  if(emails.length>0)return false;
+  return true; // Explicitly untargeted announcements are for all authorized viewers.
+}
 export function createGlobalNotificationsRouter(deps:GlobalNotificationDependencies={}):Router {
   const router=Router();
   router.use((_req,res,next)=>{
@@ -65,6 +77,10 @@ export function createGlobalNotificationsRouter(deps:GlobalNotificationDependenc
     if(!override||override.userId!==identity.profileId||
       override.userEmail!==identity.email||
       !allow(override.permissions?.Notifications?.[action]))throw new Error('FORBIDDEN');
+    req.verifiedNotificationActor={
+      email:identity.email,role:identity.role,
+      canManageAll:allow(override.permissions?.Notifications?.Edit)
+    };
     return db;
   }
   function failure(res:any,e:unknown) {
@@ -79,7 +95,11 @@ export function createGlobalNotificationsRouter(deps:GlobalNotificationDependenc
     try{
       const db=await actor(req,'View');
       const snap=await db.collection(COLLECTION).limit(200).get();
-      const notifications=snap.docs.map(d=>({...d.data(),id:d.id}));
+      const {email,role,canManageAll}=req.verifiedNotificationActor as {
+        email:string;role:string;canManageAll:boolean
+      };
+      const notifications=snap.docs.map(d=>({...d.data(),id:d.id}))
+        .filter(n=>visibleGlobalNotification(n,email,role,canManageAll));
       return res.json({notifications});
     }catch(e){return failure(res,e);}
   });
