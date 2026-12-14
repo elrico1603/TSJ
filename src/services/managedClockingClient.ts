@@ -43,6 +43,32 @@ export async function verifyManagedClockingPin(
     throw Error(result?.error || 'Employee PIN was not verified by backend.');
 }
 
+/** Fetch branch-assigned workers with a verified staff identity.
+ * No PINs, payroll fields or unassigned employees are returned.
+ */
+export async function listManagedClockingEmployees():Promise<Array<Record<string,unknown>>>{
+  if(!MANAGED_FIREBASE_ENABLED || env.VITE_TSJ_MANAGED_CLOCKING_API_ENABLED!=='true')
+    throw Error('Managed Clocking is not enabled.');
+  const user=auth.currentUser;
+  if(!user || user.isAnonymous)throw Error('Verified Firebase sign-in required.');
+  const base=String(env.VITE_TSJ_MANAGED_USER_API_BASE_URL||'').replace(/\/+$/,'');
+  if(!(env.VITE_TSJ_LOCAL_PC_TEST==='true' && base==='http://127.0.0.1:3000') &&
+     !/^https:\/\/[^/]+$/.test(base))
+    throw Error('Secure Clocking backend URL required.');
+  const response=await fetch(base+'/api/clocking/employees',{
+    method:'GET',cache:'no-store',
+    headers:{Authorization:'Bearer '+await user.getIdToken()}
+  });
+  const result=await response.json().catch(()=>null);
+  if(!response.ok || !Array.isArray(result?.employees))
+    throw Error(result?.error || 'Branch employee list could not be verified.');
+  const employees=result.employees as Array<Record<string,unknown>>;
+  if(employees.some(employee=>!employee || typeof employee.id!=='string' ||
+     !/^[A-Za-z0-9_-]{1,128}$/.test(employee.id)))
+    throw Error('Invalid managed Clocking employee list.');
+  return employees;
+}
+
 export async function submitManagedClockingEvent(
   event:ManagedClockingEvent
 ):Promise<{applied:boolean;alreadyProcessed:boolean;employeeId:string}> {
