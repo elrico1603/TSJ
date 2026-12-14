@@ -2,7 +2,7 @@ import { testProjectId } from './emulator-test-project';
 import assert from 'node:assert/strict';
 import { initializeApp,deleteApp } from 'firebase-admin/app';
 import { getFirestore } from 'firebase-admin/firestore';
-import { commitClockingEvent,readBranchEmployees,EMPLOYEES_PATH,ASSIGNMENTS_PATH,type ClockingActor } from '../server/managedClockingRouter';
+import { commitClockingEvent,readBranchEmployees,verifyBranchEmployeePin,EMPLOYEES_PATH,ASSIGNMENTS_PATH,type ClockingActor } from '../server/managedClockingRouter';
 
 if(process.env.FIRESTORE_EMULATOR_HOST!=='127.0.0.1:8085')throw Error('Isolated emulator required');
 const app=initializeApp({projectId:testProjectId},'clocking-integration-test');
@@ -32,6 +32,12 @@ async function run(){
   assert.equal(Object.prototype.hasOwnProperty.call(ours,'hourlyRate'),false);
   assert.equal((await readBranchEmployees(db,branchB)).some(row=>row.id==='clocking-test-worker'),false);
   pass('Employee list is isolated by verified branch');
+  assert.equal(await verifyBranchEmployeePin(db,actor,ref.id,'2419'),true);
+  await rejects('CLOCKING_EMPLOYEE_PIN_INVALID',()=>verifyBranchEmployeePin(db,actor,ref.id,'0000'));
+  await rejects('CLOCKING_ACCESS_DENIED',()=>verifyBranchEmployeePin(db,branchB,ref.id,'2419'));
+  await rejects('CLOCKING_ACCESS_DENIED',()=>verifyBranchEmployeePin(db,actor,legacy.id,'2419'));
+  pass('PIN verification requires real PIN and an active matching branch');
+
   await rejects('CLOCKING_ACCESS_DENIED',()=>readBranchEmployees(db,{...actor,canView:false}));
   await rejects('CLOCKING_ACCESS_DENIED',()=>commitClockingEvent(db,{...actor,canProcess:false},
     {eventId:'blocked',employeeId:ref.id,personalPin:'2419',expectedStatus:'In',expectedShiftCount:1,update:{status:'Out'}}));
@@ -76,6 +82,6 @@ async function run(){
   pass('Clocking API cannot rewrite employee pay fields');
   assert.deepEqual((await ref.get()).data()?.shifts,update.shifts);
   pass('All negative tests left employee shifts unchanged');
-  console.log(n+'/11 ISOLATED MANAGED CLOCKING TESTS PASSED');
+  console.log(n+'/12 ISOLATED MANAGED CLOCKING TESTS PASSED');
 }
 run().catch(e=>{console.error(e);process.exitCode=1;}).finally(()=>deleteApp(app));
