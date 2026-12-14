@@ -47,12 +47,22 @@ async function run(){
   assert.equal((await readBranchEmployees(db,actor('BR-001'))).some(x=>x.id===employee1.id),false);
   assert.equal((await readBranchEmployees(db,actor('BR-002'))).some(x=>x.id===employee1.id),true);
   pass('Employee can transfer from Brandfort to Bloemfontein without recreation');
+  // A mapping-only transfer must not strand a worker whose source record
+  // still declares its canonical branch. This rejection changes no mapping.
+  await employee2.update({branchId:'BR-001'});
+  await assert.rejects(
+    moveEmployeeBranch(db,employee2.id,'BR-001','BR-002','branch-admin'),
+    /mapping-only transfer is unsafe/
+  );
+  assert.equal((await db.collection(ASSIGNMENTS_PATH).doc(employee2.id).get()).data()?.branchId,'BR-001');
+  await employee2.update({branchId:null});
+  pass('Canonical employee branch blocks unsafe mapping-only transfer');
   await assert.rejects(moveEmployeeBranch(db,employee1.id,'BR-001','BR-002','branch-admin'));
   await assert.rejects(moveEmployeeBranch(db,employee1.id,'BR-002','BR-003' as any,'branch-admin'));
   pass('Stale transfer and nonexistent branches are denied');
   assert.deepEqual((await employee1.get()).data(),beforeA);
-  assert.deepEqual((await employee2.get()).data(),beforeB);
+  assert.deepEqual((await employee2.get()).data(),{...beforeB,branchId:null});
   pass('Employee records, existing shifts, salary and PIN fields stay unchanged');
-  console.log(n+'/6 CLOCKING BRANCH TRANSFER TESTS PASSED');
+  console.log(n+'/7 CLOCKING BRANCH TRANSFER TESTS PASSED');
 }
 run().catch(e=>{console.error(e);process.exitCode=1;}).finally(()=>deleteApp(app));
