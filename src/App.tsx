@@ -2,7 +2,7 @@ import { getDailyCombinedRecords, formatPayrollTime as formatTime } from './util
 import React, { useState, useEffect, useRef, Fragment, useCallback } from 'react';
 import { db, auth, APP_ID_PATH, APP_MOBILE_LINK, firebaseConfig, MANAGED_FIREBASE_ENABLED } from './firebase';
 import { managedEmployeeMutation, managedEmployeeEditDetail } from './services/managedEmployeeClient';
-import { submitManagedClockingEvent, verifyManagedClockingPin } from './services/managedClockingClient';
+import { submitManagedClockingEvent, verifyManagedClockingPin, listManagedClockingEmployees } from './services/managedClockingClient';
 import {
   FIREBASE_LOGIN_PILOT,
   authenticateFirebasePilot,
@@ -835,25 +835,54 @@ export default function App() {
             }
           }
 
-          // 1. Listen to employees list
-          try {
-            const unsubEmp = db.collection('artifacts').doc(APP_ID_PATH).collection('public').doc('data').collection('employees')
-              .onSnapshot((snap) => {
-                if (!isMounted) return;
-                if (snap.empty) {
-                  setEmployees([]);
-                } else {
-                  const loaded = snap.docs.map(d => ({ id: d.id, ...d.data() } as Employee));
-                  setEmployees(loaded);
+          // 1. Managed sessions must NEVER read raw employee records from
+          // browser Firestore: legacy records contain PINs and payroll data.
+          // A protected API returns branch-assigned operational fields only.
+          if (MANAGED_FIREBASE_ENABLED) {
+            let active=true;
+            let reading=false;
+            const loadManagedEmployees=async()=>{
+              if(!active || reading || auth.currentUser?.uid!==u.uid)return;
+              reading=true;
+              try{
+                const records=await listManagedClockingEmployees();
+                if(active && auth.currentUser?.uid===u.uid){
+                  setEmployees(records as unknown as Employee[]);
+                  dismissSplash();
                 }
-                dismissSplash();
-              }, err => {
-                console.warn("[FIRESTORE SYNC] employees sync notice:", err);
-                dismissSplash();
-              });
-            unsubs.push(() => { if (unsubEmp) unsubEmp(); });
-          } catch (e) {
-            console.warn('[FIRESTORE SYNC] Could not subscribe to employees:', e);
+              }catch(error){
+                if(active && auth.currentUser?.uid===u.uid){
+                  setEmployees([]);
+                  console.warn('[MANAGED CLOCKING] Verified employee read unavailable');
+                  dismissSplash();
+                }
+              }finally{reading=false;}
+            };
+            void loadManagedEmployees();
+            const refresh=setInterval(()=>{void loadManagedEmployees();},15000);
+            unsubs.push(()=>{active=false;clearInterval(refresh);});
+          } else {
+            // Legacy mode remains unchanged until the independently
+            // approved identity migration and managed cutover.
+            try {
+              const unsubEmp = db.collection('artifacts').doc(APP_ID_PATH).collection('public').doc('data').collection('employees')
+                .onSnapshot((snap) => {
+                  if (!isMounted) return;
+                  if (snap.empty) {
+                    setEmployees([]);
+                  } else {
+                    const loaded = snap.docs.map(d => ({ id: d.id, ...d.data() } as Employee));
+                    setEmployees(loaded);
+                  }
+                  dismissSplash();
+                }, err => {
+                  console.warn("[FIRESTORE SYNC] employees sync notice:", err);
+                  dismissSplash();
+                });
+              unsubs.push(() => { if (unsubEmp) unsubEmp(); });
+            } catch (e) {
+              console.warn('[FIRESTORE SYNC] Could not subscribe to employees:', e);
+            }
           }
 
           // 2. Listen to job cards list
