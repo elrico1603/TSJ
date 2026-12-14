@@ -12,7 +12,7 @@
 import { initializeApp, deleteApp } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
 import { getFirestore } from 'firebase-admin/firestore';
-import { mkdir, writeFile, unlink } from 'node:fs/promises';
+import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { homedir } from 'node:os';
 
@@ -43,7 +43,8 @@ function checkProfiles(snapshot, account) {
   const main=matching.find(d=>d.id===CANONICAL);
   const old=matching.find(d=>d.id===DUPLICATE);
   if(!main.exists || !old.exists || main.data().active!==true ||
-     old.data().active!==true || main.data().isApproved!==true ||
+     (old.data().active !== true && old.data().active !== undefined && old.data().active !== null) ||
+     old.data().isApproved !== true || main.data().isApproved!==true ||
      (main.data().firebaseUid && main.data().firebaseUid!==UID) ||
      (old.data().firebaseUid && old.data().firebaseUid!==UID))
     throw Error('STOP: profile status or Firebase UID requires manual review.');
@@ -63,7 +64,7 @@ try{
       project:PROJECT,mode:'read-only',matchingJanahProfiles:2,
       canonicalProfile:CANONICAL,duplicateProfile:DUPLICATE,
       backupRequired:true,readyForControlledRepair:true,
-      note:'No data was changed. Only the duplicate active USER PROFILE is eligible.'
+      note:'No data was changed. Only the previously identified legacy duplicate USER PROFILE is eligible.'
     },null,2));
   }else{
     // Back up both complete user profiles, including any sensitive legacy
@@ -71,7 +72,6 @@ try{
     const backupDir=join(homedir(),'TSJ-Secure-Backups');
     await mkdir(backupDir,{recursive:true,mode:0o700});
     const filename=join(backupDir,'janah-profiles-'+Date.now()+'.json');
-    const {Timestamp,...unused}= {}; void unused;
     const backup={
       project:PROJECT,collection:COLLECTION,createdAt:new Date().toISOString(),
       profiles:[
@@ -89,7 +89,9 @@ try{
         if(!currentMain.exists||!currentOld.exists ||
            normalized(currentMain.data()?.email)!==EMAIL ||
            normalized(currentOld.data()?.email)!==EMAIL ||
-           currentMain.data()?.active!==true || currentOld.data()?.active!==true ||
+           currentMain.data()?.active!==true ||
+           (currentOld.data()?.active !== true && currentOld.data()?.active !== undefined && currentOld.data()?.active !== null) ||
+           currentOld.data()?.isApproved !== true ||
            currentMain.updateTime?.toMillis()!==checked.main.updateTime?.toMillis() ||
            currentOld.updateTime?.toMillis()!==checked.old.updateTime?.toMillis())
           throw Error('STOP: account changed since preflight; no data was modified.');
@@ -108,7 +110,7 @@ try{
         remainingJanahProfiles:matching.length,
         removedOnlyDuplicateProfile:DUPLICATE,
         backupFile:filename,
-        changed:'Only the duplicate active Janah user profile was removed. No permissions, employees, clocks or payroll were edited.'
+        changed:'Only the legacy duplicate Janah user profile was removed. No permissions, employees, clocks or payroll were edited.'
       },null,2));
     }
   }
