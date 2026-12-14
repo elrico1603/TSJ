@@ -102,6 +102,7 @@ async function startServer() {
         (managedLeaveEnabled() && req.path.startsWith('/managed-leave')) ||
         (managedEmployeesApiEnabled() && req.path.startsWith('/managed-employees')) ||
         (managedInventoryEnabled() && req.path.startsWith('/managed-inventory')) ||
+        (clockingApiEnabled() && req.path.startsWith('/clocking/')) ||
         (faceProfileApiEnabled() && req.path.startsWith('/face-profiles/')) ||
         (clockTestApiEnabled && ['/clocking/test-device-status','/clocking/test-replay'].includes(req.path))) return next();
     return res.status(403).json({error:'Local PC test: production integrations are disabled.'});
