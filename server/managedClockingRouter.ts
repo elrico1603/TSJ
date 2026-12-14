@@ -65,7 +65,13 @@ export async function readBranchEmployees(db:Firestore,actor:ClockingActor) {
   const visible=['name','surname','role','status','isArchived','lastClock',
     'shiftStartTime','shifts','history','breaks','todayHours',
     'yesterdayHours','weeklyHours','monthlyHours','currentBreakReason'] as const;
-  return employees.filter(doc=>doc.exists).map(d=>{
+  return employees.filter(doc=>{
+    if(!doc.exists)return false;
+    const data=doc.data()!;
+    // A separate assignment cannot silently override a conflicting employee
+    // branch. Both reads and writes must apply the same branch boundary.
+    return !data.branchId || data.branchId===actor.branchId;
+  }).map(d=>{
     const data=d.data()!,result:Record<string,unknown>={id:d.id};
     for(const field of visible)if(data[field]!==undefined)result[field]=data[field];
     return result;
