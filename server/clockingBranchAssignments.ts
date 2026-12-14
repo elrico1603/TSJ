@@ -100,8 +100,12 @@ export async function moveEmployeeBranch(
        assignment.data()?.active!==true||
        assignment.data()?.branchId!==expectedBranchId)
       throw Error('Branch transfer requires current active assignment.');
-    if(employee.data()?.branchId && employee.data()?.branchId!==expectedBranchId)
-      throw Error('Employee contains a conflicting canonical branch.');
+    // A legacy employee that carries its own canonical branch cannot be
+    // transferred by changing the separate mapping alone. Such a transfer
+    // would make its clocking reads/writes disagree and strand the worker.
+    // Require an independently approved data reconciliation instead.
+    if(employee.data()?.branchId)
+      throw Error('Employee has a canonical branch; mapping-only transfer is unsafe.');
     const now=new Date().toISOString();
     tx.update(ref,{branchId:destinationBranchId,updatedAt:now,updatedBy:actorProfileId});
     tx.create(db.collection(AUDIT).doc(),{
