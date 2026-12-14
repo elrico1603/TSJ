@@ -32,6 +32,17 @@ async function run(){
   assert.equal(Object.prototype.hasOwnProperty.call(ours,'hourlyRate'),false);
   assert.equal((await readBranchEmployees(db,branchB)).some(row=>row.id==='clocking-test-worker'),false);
   pass('Employee list is isolated by verified branch');
+  // Guard against stale/mistaken branch mappings: an employee with a
+  // contradictory canonical branch must not leak through the list endpoint.
+  const contradictory=db.collection(EMPLOYEES_PATH).doc('wrong-branch-mapping');
+  await contradictory.set({...base,branchId:'BR-002'});
+  await db.collection(ASSIGNMENTS_PATH).doc(contradictory.id)
+    .set({employeeId:contradictory.id,branchId:'BR-001',active:true});
+  assert.equal((await readBranchEmployees(db,actor)).some(row=>row.id===contradictory.id),false);
+  await rejects('CLOCKING_BRANCH_NOT_VERIFIED',()=>commitClockingEvent(db,actor,
+    {eventId:'contradictory-branch',employeeId:contradictory.id,personalPin:'2419',
+      expectedStatus:'In',expectedShiftCount:1,update:{status:'Out'}}));
+  pass('Contradictory canonical branch blocks both managed reads and writes');
   assert.equal(await verifyBranchEmployeePin(db,actor,ref.id,'2419'),true);
   await rejects('CLOCKING_EMPLOYEE_PIN_INVALID',()=>verifyBranchEmployeePin(db,actor,ref.id,'0000'));
   await rejects('CLOCKING_ACCESS_DENIED',()=>verifyBranchEmployeePin(db,branchB,ref.id,'2419'));
@@ -82,6 +93,6 @@ async function run(){
   pass('Clocking API cannot rewrite employee pay fields');
   assert.deepEqual((await ref.get()).data()?.shifts,update.shifts);
   pass('All negative tests left employee shifts unchanged');
-  console.log(n+'/12 ISOLATED MANAGED CLOCKING TESTS PASSED');
+  console.log(n+'/13 ISOLATED MANAGED CLOCKING TESTS PASSED');
 }
 run().catch(e=>{console.error(e);process.exitCode=1;}).finally(()=>deleteApp(app));
