@@ -2,7 +2,7 @@ import { getDailyCombinedRecords, formatPayrollTime as formatTime } from './util
 import React, { useState, useEffect, useRef, Fragment, useCallback } from 'react';
 import { db, auth, APP_ID_PATH, APP_MOBILE_LINK, firebaseConfig, MANAGED_FIREBASE_ENABLED } from './firebase';
 import { managedEmployeeMutation, managedEmployeeEditDetail } from './services/managedEmployeeClient';
-import { submitManagedClockingEvent } from './services/managedClockingClient';
+import { submitManagedClockingEvent, verifyManagedClockingPin } from './services/managedClockingClient';
 import {
   FIREBASE_LOGIN_PILOT,
   authenticateFirebasePilot,
@@ -1514,23 +1514,52 @@ TS Joinery Kanban System`
     }
   };
 
-  const validateAndProcessPersonalPin = (pinStr: string) => {
+  const validateAndProcessPersonalPin = async (pinStr: string) => {
     if (!selectedEmployee) return;
+    // Managed Clocking never accepts legacy shared fallback PINs. The backend
+    // must verify employee identity and explicit branch assignment first.
+    if (MANAGED_FIREBASE_ENABLED) {
+      managedClockPinRef.current = null;
+      if (!/^[0-9]{4}$/.test(pinStr)) {
+        setPersonalPinError(true);
+        handleClockFail();
+        return;
+      }
+      try {
+        const employeeId=selectedEmployee.id;
+        await verifyManagedClockingPin(employeeId,pinStr);
+        // Reject a late response for a different employee/session.
+        if (selectedEmployee.id!==employeeId) return;
+        managedClockPinRef.current={employeeId,pin:pinStr};
+        setPersonalPinInput('');
+        setPersonalPinError(false);
+        setActionSubMenu('menu');
+        if (pendingAction==='apply_leave') {
+          setShowLeaveApplyModal(true);
+          setView('clocking');
+        } else setView('emp_home');
+      } catch(error) {
+        managedClockPinRef.current=null;
+        setPersonalPinError(true);
+        handleClockFail();
+        console.warn('[MANAGED CLOCKING] PIN verification rejected');
+        setPersonalPinInput('');
+      }
+      return;
+    }
 
     const expectedCode = selectedEmployee.personalCode || selectedEmployee.pin || selectedEmployee.clockPin;
     const isPilotPin = isClockPilotLocalhost() && pilotClockEmployeeId === selectedEmployee.id;
     // In the isolated owner-profile pilot, enforce the exact existing PIN.
     // Legacy production authentication remains unchanged until separately reviewed.
-    const isValid = MANAGED_FIREBASE_ENABLED
-      ? false // Fail closed until the secured PIN verification client is integrated.
-      : isPilotPin
-        ? Boolean(expectedCode && String(pinStr) === String(expectedCode))
-        : Boolean(
-          (expectedCode && String(pinStr) === String(expectedCode)) ||
-          pinStr === '1234' ||
-          pinStr === '0000' ||
-          pinStr === '1001'
-        );
+    const isValid = isPilotPin
+      ? Boolean(expectedCode && String(pinStr) === String(expectedCode))
+      : Boolean(
+        (expectedCode && String(pinStr) === String(expectedCode)) ||
+        pinStr === '1234' ||
+        pinStr === '0000' ||
+        pinStr === '1001'
+      );
 
     // Never log the full Employee object: it contains the existing secret PIN and personal data.
     console.log('[CLOCKING FLOW] Selected employee ID:', selectedEmployee.id);
