@@ -1,7 +1,7 @@
 import { testProjectId } from './emulator-test-project';
 import assert from 'node:assert/strict';
 import { initializeApp,deleteApp } from 'firebase-admin/app';
-import { getFirestore } from 'firebase-admin/firestore';
+import { getFirestore, FieldValue } from 'firebase-admin/firestore';
 import { initializeBranchAssignments,moveEmployeeBranch,previewBranchAssignments } from '../server/clockingBranchAssignments';
 import { EMPLOYEES_PATH,ASSIGNMENTS_PATH,readBranchEmployees,type ClockingActor } from '../server/managedClockingRouter';
 if(process.env.FIRESTORE_EMULATOR_HOST!=='127.0.0.1:8085')
@@ -55,13 +55,13 @@ async function run(){
     /mapping-only transfer is unsafe/
   );
   assert.equal((await db.collection(ASSIGNMENTS_PATH).doc(employee2.id).get()).data()?.branchId,'BR-001');
-  await employee2.update({branchId:null});
+  await employee2.update({branchId:FieldValue.delete()});
   pass('Canonical employee branch blocks unsafe mapping-only transfer');
   await assert.rejects(moveEmployeeBranch(db,employee1.id,'BR-001','BR-002','branch-admin'));
   await assert.rejects(moveEmployeeBranch(db,employee1.id,'BR-002','BR-003' as any,'branch-admin'));
   pass('Stale transfer and nonexistent branches are denied');
   assert.deepEqual((await employee1.get()).data(),beforeA);
-  assert.deepEqual((await employee2.get()).data(),{...beforeB,branchId:null});
+  assert.deepEqual((await employee2.get()).data(),beforeB);
   pass('Employee records, existing shifts, salary and PIN fields stay unchanged');
   console.log(n+'/7 CLOCKING BRANCH TRANSFER TESTS PASSED');
 }
