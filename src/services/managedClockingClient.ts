@@ -16,6 +16,33 @@ export interface ManagedClockingEvent {
  * Enabling this client also requires the independently approved server
  * TSJ_CLOCKING_API_ENABLED and TSJ_CLOCKING_RULES_VERIFIED gates.
  */
+/** Verify the existing four-digit employee PIN on the authenticated backend.
+ * The backend checks both the user's branch assignment and the employee PIN.
+ * This call never writes employee, Clocking or Payroll data.
+ */
+export async function verifyManagedClockingPin(
+  employeeId:string,personalPin:string
+):Promise<void>{
+  if(!MANAGED_FIREBASE_ENABLED || env.VITE_TSJ_MANAGED_CLOCKING_API_ENABLED!=='true')
+    throw Error('Managed Clocking is not enabled.');
+  if(!/^[A-Za-z0-9_-]{1,128}$/.test(employeeId) || !/^[0-9]{4}$/.test(personalPin))
+    throw Error('Invalid employee ID or PIN format.');
+  const user=auth.currentUser;
+  if(!user || user.isAnonymous)throw Error('Verified Firebase sign-in required.');
+  const base=String(env.VITE_TSJ_MANAGED_USER_API_BASE_URL||'').replace(/\/+$/,'');
+  if(!(env.VITE_TSJ_LOCAL_PC_TEST==='true' && base==='http://127.0.0.1:3000') &&
+     !/^https:\/\/[^/]+$/.test(base))
+    throw Error('Secure Clocking backend URL required.');
+  const response=await fetch(base+'/api/clocking/verify-pin',{
+    method:'POST',cache:'no-store',
+    headers:{'Content-Type':'application/json',Authorization:'Bearer '+await user.getIdToken()},
+    body:JSON.stringify({employeeId,personalPin})
+  });
+  const result=await response.json().catch(()=>null);
+  if(!response.ok || result?.verified!==true)
+    throw Error(result?.error || 'Employee PIN was not verified by backend.');
+}
+
 export async function submitManagedClockingEvent(
   event:ManagedClockingEvent
 ):Promise<{applied:boolean;alreadyProcessed:boolean;employeeId:string}> {
