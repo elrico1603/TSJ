@@ -50,6 +50,7 @@ import { generateNextKanbanNumber } from './services/kanbanService';
 import { UserProfileModal } from './components/UserProfileModal';
 import { ProductMasterHub } from './components/ProductMasterHub';
 import { PurchaseOrderHub } from './components/PurchaseOrderHub';
+import { MaterialStockPreview } from './components/MaterialStockPreview';
 import { companyService } from './services/companyService';
 import { CompanySettingsHub } from './components/CompanySettingsHub';
 import { SystemAdministrationHub } from './components/SystemAdministrationHub';
@@ -2545,6 +2546,15 @@ TS Joinery Kanban System`
                   </div>
                 )}
 
+                {/* Isolated Material preview is deliberately absent from production UI. */}
+                {typeof window !== 'undefined' && (['localhost','127.0.0.1'].includes(window.location.hostname) || window.location.hostname.includes('deploy-preview-') || window.location.hostname.includes('branch-')) && (
+                  <div className="mb-3">
+                    <button disabled={isLocked} onClick={()=>setAppMode('material_preview')}
+                      className={`w-full flex items-center space-x-3.5 p-3 lg:p-4 rounded-2xl border border-amber-500/20 text-amber-300 hover:bg-amber-500/10 ${appMode==='material_preview'?'bg-amber-500/15':''}`}>
+                      <Icon name="package" size={18}/><span className="font-black uppercase text-xs tracking-wider">Material (Preview)</span>
+                    </button>
+                  </div>
+                )}
                 {/* Management Hub Section */}
                 {(
                   permissionService.canAccessMode(currentUser, 'product_master', layoutMode) ||
@@ -2746,6 +2756,10 @@ TS Joinery Kanban System`
                     currentUser={currentUser}
                     announce={announce}
                   />
+                )}
+
+                {appMode === 'material_preview' && currentUser && (
+                  <MaterialStockPreview user={{name:currentUser.name,email:currentUser.email,role:currentUser.role}}/>
                 )}
 
                 {appMode === 'purchase_orders' && (
