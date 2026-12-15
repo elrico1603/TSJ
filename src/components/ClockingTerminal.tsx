@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { Employee } from '../types';
-import { CheckCircle2, LogIn, LogOut, Coffee, ArrowRight, Camera, Clock } from 'lucide-react';
+import { CheckCircle2, LogIn, LogOut, Coffee, ArrowRight, Clock } from 'lucide-react';
 
 interface ClockingTerminalProps {
   employees: Employee[];
@@ -93,7 +93,7 @@ export const ClockingTerminal: React.FC<ClockingTerminalProps> = ({
 
   return (
     <div className="space-y-6 font-sans">
-      {/* Header Banner with Facial Scan option */}
+      {/* Attendance terminal header */}
       <div className="flex flex-wrap items-center justify-between gap-4 bg-[#151518] p-5 rounded-[2.5rem] border border-white/10 shadow-xl">
         <div className="flex items-center gap-3">
           <div className="p-3 bg-[#ff8c00]/20 rounded-2xl text-[#ff8c00]">
@@ -105,18 +105,6 @@ export const ClockingTerminal: React.FC<ClockingTerminalProps> = ({
           </div>
         </div>
 
-        <button
-          onClick={() => {
-            if (activeWorkers.length > 0) {
-              setSelectedEmployee(activeWorkers[0]);
-              setView('scanning');
-            }
-          }}
-          className="px-5 py-3 rounded-2xl text-xs font-black uppercase tracking-wider bg-blue-500/20 hover:bg-blue-500/30 text-blue-300 border border-blue-500/30 transition-all flex items-center gap-2 active:scale-95 shadow-lg min-h-[44px]"
-        >
-          <Camera size={18} />
-          <span>Facial Scan</span>
-        </button>
       </div>
 
       {/* Clock event confirmation alert banner */}

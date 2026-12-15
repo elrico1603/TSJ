@@ -13,7 +13,15 @@ import { getFirestore, Firestore } from 'firebase-admin/firestore';
  * - Never imported or exposed to browser / frontend clients.
  */
 
+if (process.env.TSJ_LOCAL_PC_TEST === 'true' &&
+  (process.env.FIRESTORE_EMULATOR_HOST !== '127.0.0.1:8085' ||
+   process.env.FIREBASE_AUTH_EMULATOR_HOST !== '127.0.0.1:9099'))
+  throw new Error('LOCAL PC SAFETY: both localhost Firebase emulators are required.');
 const FIREBASE_PROJECT_ID = process.env.GOOGLE_CLOUD_PROJECT_ID || process.env.FIREBASE_PROJECT_ID || 'timbersmithapp';
+export const isolatedFirebase = process.env.TSJ_LOCAL_PC_TEST === 'true' || process.env.TSJ_ISOLATED_STAGING === 'true';
+if (isolatedFirebase && FIREBASE_PROJECT_ID !== 'timbersmith-staging') {
+  throw new Error('STAGING BACKEND SAFETY: configure a distinct Firebase test project before starting.');
+}
 
 let adminApp: App | null = null;
 
@@ -25,6 +33,8 @@ export function getFirebaseAdminApp(): App {
   const existingApps = getApps();
   const defaultApp = existingApps.find(app => app.name === '[DEFAULT]');
   if (defaultApp) {
+    if (isolatedFirebase && defaultApp.options.projectId !== FIREBASE_PROJECT_ID)
+      throw new Error('STAGING BACKEND SAFETY: default Firebase admin app references the wrong project.');
     adminApp = defaultApp;
     return adminApp;
   }

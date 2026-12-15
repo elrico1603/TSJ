@@ -1,5 +1,42 @@
 import firebase from 'firebase/compat/app';
-import { db, APP_ID_PATH } from '../firebase';
+import { db, APP_ID_PATH, auth, MANAGED_FIREBASE_ENABLED } from '../firebase';
+const env=(import.meta as unknown as {env?:Record<string,string>}).env||{};
+const managedInventoryCache=new Map<string,InventoryItem[]>();
+const managedHistoryCache=new Map<string,InventoryHistoryItem[]>();
+async function inventoryBackend(path:string,method:'GET'|'POST'='GET',body?:unknown):Promise<any>{
+  if(!MANAGED_FIREBASE_ENABLED||env.VITE_TSJ_MANAGED_INVENTORY_API_ENABLED!=='true')throw Error('Verified inventory API is not enabled.');
+  const user=auth.currentUser;
+  if(!user||user.isAnonymous)throw Error('Verified Firebase sign-in required.');
+  const base=String(env.VITE_TSJ_MANAGED_USER_API_BASE_URL||'').replace(/\/+$/,'');
+  if(!(env.VITE_TSJ_LOCAL_PC_TEST==='true'&&base==='http://127.0.0.1:3000')&&
+     !/^https:\/\/[^/]+$/.test(base))throw Error('HTTPS Inventory API required.');
+  const token=await user.getIdToken();
+  const response=await fetch(base+'/api/managed-inventory'+path,{method,cache:'no-store',
+    headers:{Authorization:'Bearer '+token,...(body===undefined?{}:{'Content-Type':'application/json'})},
+    ...(body===undefined?{}:{body:JSON.stringify(body)})});
+  const data=await response.json().catch(()=>null);
+  if(!response.ok||!data)throw Error(data?.error||'Inventory read unavailable.');
+  return data;
+}
+
+// Persistent retry key: if the network fails after a server commit, repeating
+// the same action reuses the transaction marker instead of double-counting stock.
+async function pendingStockOperation(kind:string,input:unknown){
+  const uid=auth.currentUser?.uid;
+  if(!uid||!globalThis.crypto?.subtle)throw Error('Verified identity and secure browser crypto required.');
+  const bytes=new TextEncoder().encode(JSON.stringify({kind,input}));
+  const hash=await crypto.subtle.digest('SHA-256',bytes);
+  const signature=Array.from(new Uint8Array(hash)).map(b=>b.toString(16).padStart(2,'0')).join('');
+  const key='tsj_inventory_pending_'+uid+'_'+signature;
+  const existing=localStorage.getItem(key);
+  if(existing&&/^[A-Za-z0-9_-]{1,128}$/.test(existing))return {id:existing,key};
+  const id=crypto.randomUUID().replaceAll('-','');
+  // No silent fallback when the stable retry token cannot be stored.
+  localStorage.setItem(key,id);
+  if(localStorage.getItem(key)!==id)throw Error('Stock retry token could not be stored.');
+  return {id,key};
+}
+
 import { InventoryItem, InventoryHistoryItem } from '../types';
 import { notificationService } from './notificationService';
 
@@ -72,6 +109,10 @@ const INITIAL_SAMPLE_INVENTORY: InventoryItem[] = [
 
 export const inventoryService = {
   getLocalInventory(): InventoryItem[] {
+    if(MANAGED_FIREBASE_ENABLED){
+      const uid=auth.currentUser?.uid;
+      return uid?(managedInventoryCache.get(uid)||[]):[];
+    }
     try {
       const stored = localStorage.getItem(INVENTORY_STORAGE_KEY);
       if (stored) {
@@ -87,6 +128,11 @@ export const inventoryService = {
   },
 
   saveLocalInventory(items: InventoryItem[]): void {
+    if(MANAGED_FIREBASE_ENABLED){
+      const uid=auth.currentUser?.uid;
+      if(uid)managedInventoryCache.set(uid,items);
+      return;
+    }
     try {
       localStorage.setItem(INVENTORY_STORAGE_KEY, JSON.stringify(items));
     } catch (e) {
@@ -95,6 +141,10 @@ export const inventoryService = {
   },
 
   getLocalInventoryHistory(): InventoryHistoryItem[] {
+    if(MANAGED_FIREBASE_ENABLED){
+      const uid=auth.currentUser?.uid;
+      return uid?(managedHistoryCache.get(uid)||[]):[];
+    }
     try {
       const stored = localStorage.getItem(INVENTORY_HISTORY_STORAGE_KEY);
       if (stored) {
@@ -108,6 +158,11 @@ export const inventoryService = {
   },
 
   saveLocalInventoryHistory(items: InventoryHistoryItem[]): void {
+    if(MANAGED_FIREBASE_ENABLED){
+      const uid=auth.currentUser?.uid;
+      if(uid)managedHistoryCache.set(uid,items);
+      return;
+    }
     try {
       localStorage.setItem(INVENTORY_HISTORY_STORAGE_KEY, JSON.stringify(items));
     } catch (e) {
@@ -132,6 +187,25 @@ export const inventoryService = {
     }[];
     performedBy: string;
   }): Promise<{ updatedProductsCount: number; totalUnitsReceived: number }> {
+    if(MANAGED_FIREBASE_ENABLED){
+      // A stable operationId must be supplied by the approved receiving UI to
+      // survive retries safely; never silently generate one per retry.
+      const pending=await pendingStockOperation('receipt',{
+        requestNumber:params.requestNumber,itemsReceived:params.itemsReceived
+      });
+      const result=await inventoryBackend('/receipts','POST',{
+        operationId:pending.id,requestNumber:params.requestNumber,itemsReceived:params.itemsReceived
+      });
+      if(result.success!==true)throw Error('Inventory receipt was not committed.');
+      localStorage.removeItem(pending.key);
+      try{
+        const fresh=await inventoryBackend('/');
+        if(Array.isArray(fresh.items)){this.saveLocalInventory(fresh.items);notifyInventoryListeners(fresh.items);}
+        const hist=await inventoryBackend('/history');
+        if(Array.isArray(hist.history)){this.saveLocalInventoryHistory(hist.history);notifyHistoryListeners(hist.history);}
+      }catch(err){console.warn('Receipt committed; inventory refresh unavailable.',err);}
+      return {updatedProductsCount:result.updatedProductsCount,totalUnitsReceived:result.totalUnitsReceived};
+    }
     const currentInventory = this.getLocalInventory();
     const currentHistory = this.getLocalInventoryHistory();
 
@@ -302,6 +376,28 @@ export const inventoryService = {
     performedBy: string;
     notes: string;
   }): Promise<void> {
+    if(MANAGED_FIREBASE_ENABLED){
+      const current=this.getLocalInventory().find(i=>i.id===params.productId||i.productId===params.productId);
+      if(!current||!Number.isSafeInteger(current.currentQuantity))
+        throw Error('Confirmed stock snapshot required before adjustment.');
+      const expectedQuantity=current.currentQuantity;
+      const pending=await pendingStockOperation('adjust',{
+        productId:current.id,expectedQuantity,newQuantity:params.newQuantity,notes:params.notes
+      });
+      const result=await inventoryBackend('/adjustments','POST',{
+        operationId:pending.id,productId:current.id,
+        expectedQuantity,newQuantity:params.newQuantity,notes:params.notes
+      });
+      if(result.success!==true)throw Error('Inventory adjustment was not committed.');
+      localStorage.removeItem(pending.key);
+      try{
+        const fresh=await inventoryBackend('/');
+        if(Array.isArray(fresh.items)){this.saveLocalInventory(fresh.items);notifyInventoryListeners(fresh.items);}
+        const hist=await inventoryBackend('/history');
+        if(Array.isArray(hist.history)){this.saveLocalInventoryHistory(hist.history);notifyHistoryListeners(hist.history);}
+      }catch(err){console.warn('Adjustment committed; inventory refresh unavailable.',err);}
+      return;
+    }
     const currentInventory = this.getLocalInventory();
     const invIndex = currentInventory.findIndex(i => i.productId === params.productId || i.id === params.productId);
     if (invIndex === -1) throw new Error('Product not found in inventory');
@@ -378,6 +474,19 @@ export const inventoryService = {
   subscribeInventory(callback: (items: InventoryItem[]) => void) {
     inventoryListeners.add(callback);
     callback(this.getLocalInventory());
+    if(MANAGED_FIREBASE_ENABLED){
+      let alive=true;
+      const refresh=async()=>{const uid=auth.currentUser?.uid;
+        try{const result=await inventoryBackend('/');
+          if(!alive||!uid||uid!==auth.currentUser?.uid)return;
+          const items=(Array.isArray(result.items)?result.items:[]) as InventoryItem[];
+          this.saveLocalInventory(items);notifyInventoryListeners(items);
+        }catch(err){console.warn('Protected inventory refresh unavailable:',err);}
+      };
+      void refresh();
+      const timer=setInterval(()=>{void refresh();},30000);
+      return ()=>{alive=false;clearInterval(timer);inventoryListeners.delete(callback);};
+    }
 
     let unsub: (() => void) | null = null;
     if (db && APP_ID_PATH) {
@@ -415,6 +524,19 @@ export const inventoryService = {
   subscribeInventoryHistory(callback: (items: InventoryHistoryItem[]) => void) {
     historyListeners.add(callback);
     callback(this.getLocalInventoryHistory());
+    if(MANAGED_FIREBASE_ENABLED){
+      let alive=true;
+      const refresh=async()=>{const uid=auth.currentUser?.uid;
+        try{const result=await inventoryBackend('/history');
+          if(!alive||!uid||uid!==auth.currentUser?.uid)return;
+          const items=(Array.isArray(result.history)?result.history:[]) as InventoryHistoryItem[];
+          this.saveLocalInventoryHistory(items);notifyHistoryListeners(items);
+        }catch(err){console.warn('Protected inventory history refresh unavailable:',err);}
+      };
+      void refresh();
+      const timer=setInterval(()=>{void refresh();},30000);
+      return ()=>{alive=false;clearInterval(timer);historyListeners.delete(callback);};
+    }
 
     let unsub: (() => void) | null = null;
     if (db && APP_ID_PATH) {

@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { Employee } from '../types';
-import { Search, Clock, LogIn, LogOut, Coffee, Calendar, Lock, Shield, CheckCircle2, Wifi, RefreshCw, Camera } from 'lucide-react';
+import { Search, Clock, LogIn, LogOut, Coffee, Calendar, Lock, Shield, CheckCircle2, Wifi, RefreshCw } from 'lucide-react';
 import { OfflineSyncStatus } from './OfflineSyncStatus';
 import permissionService from '../services/permissionService';
 import { getValidPhotoUrl } from './ClockingTerminal';
@@ -250,20 +250,6 @@ export const DedicatedKioskClockingTerminal: React.FC<DedicatedKioskClockingTerm
               Clocked Out ({activeWorkers.length - clockedInCount - onBreakCount})
             </button>
 
-            {/* Facial Scan Trigger */}
-            <button
-              onClick={() => {
-                if (activeWorkers.length > 0) {
-                  setSelectedEmployee(activeWorkers[0]);
-                  setView('scanning');
-                }
-              }}
-              className="px-4 py-2.5 rounded-xl text-xs font-black uppercase tracking-wider transition-all min-h-[44px] touch-manipulation flex items-center gap-1.5 bg-blue-500/20 text-blue-300 border border-blue-500/30 hover:bg-blue-500/30 shadow-lg"
-              title="Scan Face for Clocking Verification"
-            >
-              <Camera size={14} />
-              <span>Facial Scan</span>
-            </button>
           </div>
         </div>
 
