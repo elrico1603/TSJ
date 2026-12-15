@@ -35,6 +35,21 @@ async function run(){
   assert.equal(preview.ready,true,JSON.stringify(preview.errors));
   assert.equal((await db.collection(ASSIGNMENTS_PATH).get()).size,0);
   pass('Branch assignment preview is read-only and validates all employees');
+  // An employee created after preview but before the transaction must abort
+  // initialization atomically; never leave a partial branch mapping.
+  const late=db.collection(EMPLOYEES_PATH).doc('worker-added-during-review');
+  const transactionBridge=Object.create(db) as typeof db;
+  transactionBridge.runTransaction=(async (fn:any,options?:any)=>{
+    await late.set({name:'Late',surname:'Arrival',status:'Out',shifts:[]});
+    return db.runTransaction(fn,options);
+  }) as typeof db.runTransaction;
+  await assert.rejects(
+    initializeBranchAssignments(transactionBridge,approved,'branch-admin'),
+    /roster or assignments changed after branch review/
+  );
+  assert.equal((await db.collection(ASSIGNMENTS_PATH).get()).size,0);
+  await late.delete();
+  pass('New employee added during branch review aborts all assignments');
   const result=await initializeBranchAssignments(db,approved,'branch-admin');
   assert.equal(result.assigned,workers.size);
   assert.equal((await readBranchEmployees(db,actor('BR-001'))).some(x=>x.id===employee1.id),true);
@@ -63,6 +78,6 @@ async function run(){
   assert.deepEqual((await employee1.get()).data(),beforeA);
   assert.deepEqual((await employee2.get()).data(),beforeB);
   pass('Employee records, existing shifts, salary and PIN fields stay unchanged');
-  console.log(n+'/7 CLOCKING BRANCH TRANSFER TESTS PASSED');
+  console.log(n+'/8 CLOCKING BRANCH TRANSFER TESTS PASSED');
 }
 run().catch(e=>{console.error(e);process.exitCode=1;}).finally(()=>deleteApp(app));
