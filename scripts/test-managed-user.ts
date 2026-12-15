@@ -171,6 +171,32 @@ async function main() {
   assert.deepEqual((await policies.doc('LOW_STOCK').get()).data()!.recipientUserIds,[target.profileId,'other-test-recipient']);
   assert.equal((await db.collection('authUserLinks').doc(target.uid).get()).data()!.profileId,target.profileId);
   pass('Stable notification recipients and identity link preserved');
-  console.log(passed+'/25 MANAGED USER INTEGRATION TESTS PASSED');
+  // Janah's live duplicate was separately repaired. A future migration
+  // must preserve the permissions saved in User Assignments, never replace
+  // them with automatic Full Access.
+  const janah=LEGACY_TARGETS.find(t=>t.email==='janah@tsjoinery.co.za')!;
+  const janahTest={...janah,uid:'migration-janah-test'};
+  await auth.createUser({uid:janahTest.uid,email:janahTest.email,password:'EmulatorJanahTest123!'});
+  await legacyUsers.doc(janahTest.profileId).set({
+    id:janahTest.profileId,name:'Janah Posthumus',email:janahTest.email,
+    active:true,isApproved:true,status:'active',role:'Manager',roleId:'TEST-ADMIN',
+    branchId:'TEST-BFN'
+  });
+  const janahRights={'Work Analytics':{View:'allow'},'User Assignments':{View:'deny',Edit:'deny'}};
+  await db.collection('userPermissionOverrides').doc(janahTest.profileId).set({
+    userId:janahTest.profileId,userEmail:janahTest.email,branchId:'TEST-BFN',
+    permissions:janahRights,
+    deviceAccess:{desktop:true,tablet:false,phone:false,terminal:false},
+    deviceViewAccess:{desktop:{analytics:true}}
+  });
+  const janahPlan=await migration.migrate(janahTest,false);
+  assert.equal(janahPlan.duplicateProfiles.length,0);
+  await migration.migrate(janahTest,true);
+  const preserved=(await db.collection('userPermissionOverrides').doc(janahTest.profileId).get()).data()!;
+  assert.deepEqual(preserved.permissions,janahRights);
+  assert.equal(preserved.deviceAccess.desktop,true);
+  assert.equal(preserved.deviceAccess.terminal,false);
+  pass('Janah managed identity migration preserves existing work analytics rights, not Full Access');
+  console.log(passed+'/26 MANAGED USER INTEGRATION TESTS PASSED');
 }
 main().catch(error=>{console.error('MANAGED USER TEST FAILED:',error.message);process.exitCode=1}).finally(()=>deleteApp(app));
