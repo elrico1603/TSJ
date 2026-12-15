@@ -44,6 +44,8 @@ jobs:
           name: firestore-source-access-inventory
           path: /tmp/firestore-access-inventory.json
           retention-days: 7
+      - name: Validate read-only production cutover preflight syntax
+        run: node --check scripts/preflight-production-cutover.mjs
       - run: npm run lint
       - run: npm run test:payroll
       - run: npm run test:clocking
