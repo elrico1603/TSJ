@@ -193,6 +193,12 @@ export default function App() {
   // and in-progress employee flow unchanged.
   useEffect(() => {
     if (isLocked || !currentUser || permissionService.isClockingTerminalUser(currentUser)) return;
+    // Local/Netlify preview ONLY: allow navigation to the isolated Material
+    // demonstration without changing the production permission engine.
+    if (appMode==='material_preview' && typeof window!=='undefined' &&
+      (['localhost','127.0.0.1'].includes(window.location.hostname) ||
+       window.location.hostname.includes('deploy-preview-') ||
+       window.location.hostname.includes('branch-'))) return;
     if (!permissionService.canAccessMode(currentUser, appMode, layoutMode)) {
       const route = permissionService.getInitialModeAndView(currentUser, layoutMode);
       if (route.appMode !== appMode) {
