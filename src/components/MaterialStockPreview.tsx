@@ -121,7 +121,7 @@ export function MaterialStockPreview({user}:{user:{name?:string;email?:string;ro
         {values.map(m=><div className="grid grid-cols-[minmax(0,1fr)_70px_100px] items-center gap-2 py-3 border-b border-white/5" key={m.id}>
           <div className="min-w-0"><p className="text-sm font-semibold break-words">{m.description}</p><p className="text-xs text-gray-400">{m.size} · {m.unit}</p></div>
           <span className="text-center text-gray-400 text-sm">{m.previous??'—'}</span>
-          {current?<span className="text-right font-black text-cyan-300 text-lg">{digits(m.current??0)}</span>:
+          {current?<span className="text-right font-black text-cyan-300 text-lg">{m.current===null?'—':digits(m.current)}</span>:
             <input aria-label={'New quantity for '+m.description+' '+m.size} inputMode="decimal" type="number" min="0" step="0.5" placeholder="QTY" value={draft[m.id]??''} onChange={e=>setDraft(x=>({...x,[m.id]:e.target.value}))} className={cell+' w-full text-right font-bold'}/>}
         </div>)}
         {!values.length&&<p className="text-center py-10 text-gray-400">The list is empty. Frans can add the first materials below.</p>}
