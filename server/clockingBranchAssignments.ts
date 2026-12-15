@@ -52,20 +52,40 @@ export async function initializeBranchAssignments(
   if(!actorProfileId||actorProfileId.includes('/'))throw Error('Invalid actor.');
   const preview=await previewBranchAssignments(db,rows);
   if(!preview.ready)throw Error('Clocking branch assignments were not validated: '+preview.errors.join(' '));
+  // Bound the transaction below Firestore's write limit (audit included).
+  if(preview.assignments.length>400)throw Error('Too many employees for a single approved branch transaction.');
   await db.runTransaction(async tx=>{
-    const refs=preview.assignments.map(a=>db.collection(ASSIGNMENTS_PATH).doc(a.employeeId));
-    const employeeRefs=preview.assignments.map(a=>db.collection(EMPLOYEES_PATH).doc(a.employeeId));
-    const [existing,employees]=await Promise.all([
-      Promise.all(refs.map(r=>tx.get(r))),
-      Promise.all(employeeRefs.map(r=>tx.get(r)))
+    // Recheck the COMPLETE collections inside the transaction, not only the
+    // IDs seen during the earlier preview. A newly added worker, renamed
+    // worker, or concurrent assignment must invalidate the entire cutover.
+    const branchIds=[...new Set(preview.assignments.map(a=>a.branchId))];
+    const branchRefs=branchIds.flatMap(id=>[
+      db.collection(BRANCH_ROOT).doc(id),db.collection(BRANCH_MIRROR).doc(id)
     ]);
-    if(existing.some(s=>s.exists)||employees.some(s=>!s.exists))
-      throw Error('Assignments or employee records changed during review.');
-    for(let i=0;i<preview.assignments.length;i++){
-      const assignment=preview.assignments[i],employee=employees[i].data()!;
+    const [currentEmployees,currentAssignments,...branchDocs]=await Promise.all([
+      tx.get(db.collection(EMPLOYEES_PATH)),
+      tx.get(db.collection(ASSIGNMENTS_PATH)),
+      ...branchRefs.map(ref=>tx.get(ref))
+    ]);
+    if(!currentAssignments.empty ||
+       currentEmployees.size!==preview.assignments.length)
+      throw Error('Employee roster or assignments changed after branch review.');
+    const currentIds=new Map(currentEmployees.docs.map(doc=>[doc.id,doc.data()]));
+    if(preview.assignments.some(a=>!currentIds.has(a.employeeId)))
+      throw Error('Employee roster changed after branch review.');
+    for(let i=0;i<branchIds.length;i++){
+      const id=branchIds[i],expected=id==='BR-001'?'Brandfort':'Bloemfontein';
+      for(const doc of [branchDocs[i*2],branchDocs[i*2+1]])
+        if(!doc.exists||doc.data()?.status!=='active'||doc.data()?.branchName!==expected)
+          throw Error('Branch configuration changed after review.');
+    }
+    for(const assignment of preview.assignments){
+      const employee=currentIds.get(assignment.employeeId)!;
+      // Don't auto-migrate a changed or conflicting employee branch.
       if(employee.branchId && employee.branchId!==assignment.branchId)
         throw Error('Employee has conflicting existing branch; no assignments made.');
     }
+    const refs=preview.assignments.map(a=>db.collection(ASSIGNMENTS_PATH).doc(a.employeeId));
     const now=new Date().toISOString();
     preview.assignments.forEach((a,i)=>tx.create(refs[i],{
       employeeId:a.employeeId,branchId:a.branchId,active:true,
