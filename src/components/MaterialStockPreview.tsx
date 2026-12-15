@@ -46,6 +46,16 @@ export function MaterialStockPreview({user}:{user:{name?:string;email?:string;ro
   const values=useMemo(()=>store.materials.map(m=>({
     ...m,previous:latest(prior,m.id),current:current?latest(current,m.id):null
   })),[store,prior,current]);
+  const summary=useMemo(()=>{
+    const rows=values.filter(v=>v.current!==null||(!current&&validQty(draft[v.id]??'')));
+    const counted=rows.reduce((sum,v)=>sum+(current?Number(v.current??0):Number(draft[v.id])),0);
+    const low=rows.filter(v=>(current?Number(v.current??0):Number(draft[v.id]))<=v.minimum).length;
+    const decreased=rows.filter(v=>v.previous!==null&&
+      (current?Number(v.current??0):Number(draft[v.id]))<v.previous!).length;
+    const increased=rows.filter(v=>v.previous!==null&&
+      (current?Number(v.current??0):Number(draft[v.id]))>v.previous!).length;
+    return {items:rows.length,units:counted,low,decreased,increased};
+  },[values,draft,current]);
   const save=(s:Store)=>{setStore(s);localStorage.setItem(KEY,JSON.stringify(s));};
   const add=()=>{
     const d=description.trim(),sz=size.trim();
@@ -115,6 +125,18 @@ export function MaterialStockPreview({user}:{user:{name?:string;email?:string;ro
             <input aria-label={'New quantity for '+m.description+' '+m.size} inputMode="decimal" type="number" min="0" step="0.5" placeholder="QTY" value={draft[m.id]??''} onChange={e=>setDraft(x=>({...x,[m.id]:e.target.value}))} className={cell+' w-full text-right font-bold'}/>}
         </div>)}
         {!values.length&&<p className="text-center py-10 text-gray-400">The list is empty. Frans can add the first materials below.</p>}
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 mt-5">
+          {[
+            ['Items counted',summary.items],
+            ['At / below minimum',summary.low],
+            ['Less than previous',summary.decreased],
+            ['More than previous',summary.increased]
+          ].map(([label,value])=><div key={label} className="rounded-xl bg-black/30 border border-white/10 p-3">
+            <p className="text-[10px] uppercase text-gray-400 font-bold">{label}</p>
+            <p className="text-xl font-black text-cyan-300">{value}</p>
+          </div>)}
+        </div>
+        <p className="mt-2 text-[11px] text-gray-400">Differences from previous stock takes do not prove purchases or usage. Those require separate movement records.</p>
         <div className="flex flex-wrap items-center justify-between gap-3 mt-5">
           <p className="text-xs text-gray-400">{current?'Locked. Only an authorized admin may amend a historical count.':'Submitted counts cannot be edited by stock counters.'}</p>
           {!current&&<button onClick={prepare} disabled={!values.length} className={btn+' bg-cyan-600 hover:bg-cyan-500'}>Final Stock Count & Submit</button>}
