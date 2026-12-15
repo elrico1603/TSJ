@@ -20,5 +20,6 @@ jobs:
           cache: npm
       # Main's package lock is out of sync. Preview-only install.
       - run: npm install --no-audit --no-fund --package-lock=false
+      - run: node --import tsx scripts/test-material-stock-core.ts
       - run: npm run lint
       - run: npm run build
