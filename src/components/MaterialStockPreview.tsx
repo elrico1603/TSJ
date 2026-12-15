@@ -1,0 +1,167 @@
+import React,{useMemo,useState} from 'react';
+
+type Material={id:string;description:string;size:string;unit:string;minimum:number;createdAt:string};
+type Row={materialId:string;quantity:number;previous:number|null};
+type Revision={by:string;at:string;materialId:string;before:number;after:number;reason:string};
+type Count={id:string;month:string;createdAt:string;submittedAt:string;submittedBy:string;rows:Row[];revisions:Revision[]};
+type Store={materials:Material[];counts:Count[]};
+const KEY='tsj_material_preview_local_only_v1';
+const empty:Store={materials:[],counts:[]};
+const read=():Store=>{
+  try{
+    const data=JSON.parse(localStorage.getItem(KEY)||'null');
+    if(!data||!Array.isArray(data.materials)||!Array.isArray(data.counts))return empty;
+    return data;
+  }catch{return empty;}
+};
+const monthNow=()=>new Date().toISOString().slice(0,7);
+const digits=(n:number)=>Number.isFinite(n)?String(n):'';
+const id=()=>globalThis.crypto?.randomUUID?.()||String(Date.now())+Math.random().toString(36).slice(2);
+const fmt=(date:string)=>new Date(date).toLocaleString('en-ZA',{dateStyle:'medium',timeStyle:'short'});
+const cell='bg-[#0b0c0e] border border-white/15 text-white rounded-xl px-3 py-2 outline-none focus:border-cyan-500';
+const btn='rounded-xl px-4 py-2.5 font-bold text-xs uppercase tracking-wide disabled:opacity-30 transition-colors';
+const previewHost=()=>typeof window!=='undefined'&&(['localhost','127.0.0.1'].includes(location.hostname)||location.hostname.includes('deploy-preview-')||location.hostname.includes('branch-'));
+export function MaterialStockPreview({user}:{user:{name?:string;email?:string;role?:string}}){
+  const [store,setStore]=useState<Store>(read);
+  const [month,setMonth]=useState(monthNow());
+  const [description,setDescription]=useState('');
+  const [size,setSize]=useState('');
+  const [unit,setUnit]=useState('boards');
+  const [minimum,setMinimum]=useState('0');
+  const [draft,setDraft]=useState<Record<string,string>>({});
+  const [confirm,setConfirm]=useState(false);
+  const [history,setHistory]=useState(false);
+  const [editing,setEditing]=useState<{countId:string;materialId:string;value:string;reason:string}|null>(null);
+  const [message,setMessage]=useState('');
+  const isAdmin=/^(super\s*admin|super\s*user|administrator|admin)$/i.test(String(user.role||'').trim());
+  const current=store.counts.find(c=>c.month===month);
+  const ordered=[...store.counts].sort((a,b)=>b.month.localeCompare(a.month));
+  const prior=ordered.find(c=>c.month<month);
+  const latest=(c:Count|undefined,materialId:string)=>{
+    const row=c?.rows.find(r=>r.materialId===materialId);
+    if(!row)return null;
+    return [...c!.revisions].filter(r=>r.materialId===materialId)
+      .reduce((n,r)=>r.after,row.quantity);
+  };
+  const values=useMemo(()=>store.materials.map(m=>({
+    ...m,previous:latest(prior,m.id),current:current?latest(current,m.id):null
+  })),[store,prior,current]);
+  const save=(s:Store)=>{setStore(s);localStorage.setItem(KEY,JSON.stringify(s));};
+  const add=()=>{
+    const d=description.trim(),sz=size.trim();
+    if(!d||!sz){setMessage('Description and size are required.');return;}
+    if(store.materials.some(m=>m.description.toLowerCase()===d.toLowerCase()&&m.size.toLowerCase()===sz.toLowerCase())){
+      setMessage('This material and size already exist.');return;
+    }
+    const min=Number(minimum);
+    if(!Number.isFinite(min)||min<0){setMessage('Invalid minimum stock.');return;}
+    save({...store,materials:[...store.materials,{id:id(),description:d,size:sz,unit,minimum:min,createdAt:new Date().toISOString()}]});
+    setDescription('');setSize('');setMinimum('0');setMessage('Material added to preview catalogue.');
+  };
+  const validQty=(str:string)=>str.trim()!==''&&Number.isFinite(Number(str))&&Number(str)>=0&&Math.round(Number(str)*2)===Number(str)*2;
+  const prepare=()=>{
+    if(current||!store.materials.length)return;
+    if(store.materials.some(m=>!validQty(draft[m.id]??''))){
+      setMessage('Enter all quantities first. Zero is allowed; halves are allowed.');return;
+    }
+    setMessage('');setConfirm(true);
+  };
+  const submit=()=>{
+    if(current)return;
+    const at=new Date().toISOString();
+    const rows=store.materials.map(m=>({materialId:m.id,quantity:Number(draft[m.id]),previous:latest(prior,m.id)}));
+    save({...store,counts:[...store.counts,{id:id(),month,createdAt:at,submittedAt:at,submittedBy:user.name||user.email||'Preview user',rows,revisions:[]}]});
+    setConfirm(false);setMessage('PREVIEW ONLY: count locked in this browser. No email was sent. Secure server and email integration required.');
+  };
+  const revise=()=>{
+    if(!isAdmin||!editing)return;
+    const target=store.counts.find(c=>c.id===editing.countId);
+    const before=latest(target,editing.materialId);
+    if(before===null||!validQty(editing.value)||editing.reason.trim().length<5)return;
+    const revision:Revision={by:user.name||user.email||'Administrator',at:new Date().toISOString(),materialId:editing.materialId,before,after:Number(editing.value),reason:editing.reason.trim()};
+    save({...store,counts:store.counts.map(c=>c.id===editing.countId?{...c,revisions:[...c.revisions,revision]}:c)});
+    setEditing(null);
+    setMessage('Authorized preview correction recorded with old/new values and audit history.');
+  };
+  if(!previewHost())return <p className="p-8 text-red-300">Material Stock preview is disabled outside isolated preview hosts.</p>;
+  return <div className="max-w-6xl mx-auto font-sans text-white space-y-5 pb-16">
+    <header className="bg-[#16191c] border border-cyan-500/20 rounded-3xl p-5 sm:p-7">
+      <div className="flex flex-wrap gap-3 items-center justify-between">
+        <div><p className="text-cyan-400 font-black tracking-[.2em] uppercase text-xs">TimberSmith Joinery · Preview only</p>
+          <h1 className="text-3xl font-black italic uppercase">Material Stock</h1>
+          <p className="text-gray-400 text-sm mt-1">Description and size on the left. Counted quantity on the right.</p></div>
+        <div className="flex flex-wrap gap-2">
+          <button className={btn+' bg-white/10'} onClick={()=>setHistory(x=>!x)}>{history?'Current Stock':'Previous Records'}</button>
+          <label className="text-xs flex items-center gap-2">Month <input type="month" className={cell} value={month} onChange={e=>{setMonth(e.target.value);setDraft({});setMessage('');}}/></label>
+        </div>
+      </div>
+      <p className="mt-4 text-xs rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-amber-200">
+        ISOLATED UI DEMO — Stored only in this browser. Nothing is sent to Firestore, Frans or production. Final server-enforced locks and automatic email must be verified before release.
+      </p>
+    </header>
+    {message&&<div role="status" className="rounded-xl bg-cyan-950/50 border border-cyan-600/40 p-3 text-sm">{message}</div>}
+    {!history&&<>
+      <section className="bg-[#15171a] border border-white/10 rounded-2xl p-4 sm:p-6">
+        <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+          <div><h2 className="font-black uppercase text-lg">Current Material List</h2>
+            <p className="text-xs text-gray-400">{current?'Submitted and locked '+fmt(current.submittedAt):'New count · previous quantities are read-only'}</p></div>
+          <span className="text-xs text-cyan-300">{values.length} items</span>
+        </div>
+        <div className="grid grid-cols-[minmax(0,1fr)_70px_100px] gap-2 text-[11px] uppercase text-gray-400 font-black border-b border-white/10 pb-2"><span>Description / Size</span><span className="text-center">Previous</span><span className="text-right">New QTY</span></div>
+        {values.map(m=><div className="grid grid-cols-[minmax(0,1fr)_70px_100px] items-center gap-2 py-3 border-b border-white/5" key={m.id}>
+          <div className="min-w-0"><p className="text-sm font-semibold break-words">{m.description}</p><p className="text-xs text-gray-400">{m.size} · {m.unit}</p></div>
+          <span className="text-center text-gray-400 text-sm">{m.previous??'—'}</span>
+          {current?<span className="text-right font-black text-cyan-300 text-lg">{digits(m.current??0)}</span>:
+            <input aria-label={'New quantity for '+m.description+' '+m.size} inputMode="decimal" type="number" min="0" step="0.5" placeholder="QTY" value={draft[m.id]??''} onChange={e=>setDraft(x=>({...x,[m.id]:e.target.value}))} className={cell+' w-full text-right font-bold'}/>}
+        </div>)}
+        {!values.length&&<p className="text-center py-10 text-gray-400">The list is empty. Frans can add the first materials below.</p>}
+        <div className="flex flex-wrap items-center justify-between gap-3 mt-5">
+          <p className="text-xs text-gray-400">{current?'Locked. Only an authorized admin may amend a historical count.':'Submitted counts cannot be edited by stock counters.'}</p>
+          {!current&&<button onClick={prepare} disabled={!values.length} className={btn+' bg-cyan-600 hover:bg-cyan-500'}>Final Stock Count & Submit</button>}
+        </div>
+      </section>
+      <section className="bg-[#15171a] border border-white/10 rounded-2xl p-4 sm:p-6">
+        <h2 className="font-black uppercase mb-1">+ Add Material</h2>
+        <p className="text-xs text-gray-400 mb-4">Start with a blank list. Frans sets up items; future new material can be added without changing old counts.</p>
+        <div className="grid grid-cols-1 sm:grid-cols-4 gap-2">
+          <input aria-label="Wood description" placeholder="Description" value={description} onChange={e=>setDescription(e.target.value)} className={cell}/>
+          <input aria-label="Dimensions or size" placeholder="Dimensions / thickness (mm)" value={size} onChange={e=>setSize(e.target.value)} className={cell}/>
+          <select aria-label="Unit" className={cell} value={unit} onChange={e=>setUnit(e.target.value)}><option>boards</option><option>pieces</option><option>lengths</option><option>sheets</option></select>
+          <button onClick={add} className={btn+' bg-emerald-700 hover:bg-emerald-600'}>+ Add</button>
+        </div>
+      </section>
+    </>}
+    {history&&<section className="bg-[#15171a] border border-white/10 rounded-2xl p-4 sm:p-6 space-y-4">
+      <h2 className="font-black uppercase text-lg">Previous Stock Counts</h2>
+      {!ordered.length&&<p className="text-gray-400 text-sm">No previous submitted counts yet.</p>}
+      {ordered.map(c=><article key={c.id} className="rounded-2xl border border-white/10 p-4">
+        <p className="font-black text-cyan-300">{c.month} · LOCKED</p><p className="text-xs text-gray-400">Submitted by {c.submittedBy} · {fmt(c.submittedAt)}</p>
+        {c.rows.map(row=>{const m=store.materials.find(x=>x.id===row.materialId);const quantity=latest(c,row.materialId);return <div key={row.materialId} className="flex flex-wrap items-center justify-between gap-2 border-b border-white/5 py-3 text-sm">
+          <span>{m?.description||'Unknown'} <span className="text-gray-400">{m?.size}</span></span>
+          <div className="flex gap-3 items-center"><span className="text-gray-400">Previous: {row.previous??'—'}</span><strong>QTY {quantity}</strong>
+          {isAdmin&&<button className={btn+' bg-amber-700/60'} onClick={()=>setEditing({countId:c.id,materialId:row.materialId,value:digits(quantity??0),reason:''})}>Correct</button>}</div>
+        </div>})}
+        {c.revisions.map((r,i)=><p key={i} className="text-xs text-amber-300 py-1">Edited by: {r.by} · {fmt(r.at)} · {r.before} → {r.after} · {r.reason}</p>)}
+      </article>)}
+    </section>}
+    {confirm&&<div role="dialog" aria-modal="true" aria-label="Confirm stock count" className="fixed inset-0 z-[500] bg-black/85 flex items-center justify-center p-4">
+      <div className="bg-[#191b1f] border border-cyan-500/30 rounded-3xl p-6 max-w-md w-full space-y-4">
+        <h3 className="text-xl font-black">Are you sure you want to submit?</h3>
+        <p className="text-amber-300 text-sm">If you submit, you will not be able to change the values later. Only administrators and super users may correct a past stock count, with a full audit trail.</p>
+        <p className="text-xs text-gray-400">Preview only. Automatic email to Frans is not connected yet.</p>
+        <div className="flex justify-end gap-3"><button className={btn+' bg-white/10'} onClick={()=>setConfirm(false)}>No</button>
+          <button className={btn+' bg-cyan-600'} onClick={submit}>Yes, Submit</button></div>
+      </div>
+    </div>}
+    {editing&&<div role="dialog" aria-modal="true" aria-label="Correction" className="fixed inset-0 z-[500] bg-black/85 flex items-center justify-center p-4">
+      <div className="bg-[#191b1f] border border-amber-500/30 rounded-3xl p-6 max-w-md w-full space-y-3">
+        <h3 className="text-lg font-black">Administrator correction</h3>
+        <p className="text-xs text-amber-200">A correction never erases the original value.</p>
+        <input type="number" min="0" step="0.5" className={cell+' w-full'} value={editing.value} onChange={e=>setEditing(x=>x&&({...x,value:e.target.value}))}/>
+        <textarea placeholder="Reason (required, at least 5 characters)" className={cell+' w-full'} value={editing.reason} onChange={e=>setEditing(x=>x&&({...x,reason:e.target.value}))}/>
+        <div className="flex gap-3 justify-end"><button className={btn+' bg-white/10'} onClick={()=>setEditing(null)}>Cancel</button>
+          <button className={btn+' bg-amber-600'} onClick={revise}>Record correction</button></div>
+      </div>
+    </div>}
+  </div>;
+}
