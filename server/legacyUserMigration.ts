@@ -25,7 +25,7 @@ export interface LegacyIdentityTarget {
 // Explicitly approved migration targets only; retain stable business IDs.
 export const LEGACY_TARGETS: readonly LegacyIdentityTarget[] = [
   {uid:'sJ5Ub7SpxxZC954UBtLzxjDVFrP2',email:'elrico@tsjoinery.co.za',profileId:'usr-admin-elrico',knownDuplicateIds:[],knownRoleOnlyIds:['1780921326575'],fullAccess:true},
-  {uid:'i8WKGeBgxIOjZ9nQU7U0EnIrmjr1',email:'janah@tsjoinery.co.za',profileId:'usr-manager-janah',knownDuplicateIds:['1781770439358'],fullAccess:true},
+  {uid:'i8WKGeBgxIOjZ9nQU7U0EnIrmjr1',email:'janah@tsjoinery.co.za',profileId:'usr-manager-janah',knownDuplicateIds:['1781770439358']},
   {uid:'mVuOr9dKDqP63T7NHRyUzXvQSSF2',email:'frans@tsjoinery.co.za',profileId:'usr-hr-franz',knownDuplicateIds:['1781004152948','usr-hr-frans'],aliasEmails:['franz@tsjoinery.co.za'],correctedName:'Frans Posthumus',fullAccess:true},
   {uid:'wkyaqGo86jQa2tUsM0Sg7X3D9fl2',email:'marietjie@tsjoinery.co.za',profileId:'usr-admin-marietjie',knownDuplicateIds:['1785831614380'],preferredRoleId:'ROLE-13491',correctedName:'Marietjie Barkhuizen'},
   {uid:'zwEVg4n8pSUhOUsVURoKxb6MczE2',email:'stock@tsjoinery.co.za',profileId:'zwEVg4n8pSUhOUsVURoKxb6MczE2',knownDuplicateIds:[],knownRoleOnlyIds:['1788770221231','1788770281409','1788771026007','1788771575650','1788771667859'],preferredRoleId:'ROLE-13491'}
