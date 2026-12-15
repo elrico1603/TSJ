@@ -53,3 +53,11 @@ jobs:
         run: npx --yes firebase-tools emulators:exec --config tests/managed-users/firebase.json --project timbersmith-staging --only auth,firestore 'npm run test:integration'
       - name: Build with production defaults
         run: npm run build
+      - name: Build isolated managed Clocking UI (no deploy)
+        env:
+          VITE_TSJ_LOCAL_PC_TEST: 'true'
+          VITE_TSJ_MANAGED_USER_UI: 'true'
+          VITE_TSJ_MANAGED_CLOCKING_API_ENABLED: 'true'
+          VITE_TSJ_MANAGED_USER_API_BASE_URL: http://127.0.0.1:3000
+          VITE_FIREBASE_LOGIN_PILOT: 'true'
+        run: npm run build
