@@ -18,6 +18,6 @@ jobs:
         with:
           node-version: '22'
           cache: npm
-      - run: npm ci --no-audit --no-fund
+      # Main's existing package-lock is out of sync with package.json.\n      # Install without changing the repository lockfile for this isolated preview.\n      - run: npm install --no-audit --no-fund --package-lock=false
       - run: npm run lint
       - run: npm run build
