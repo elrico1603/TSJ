@@ -193,12 +193,6 @@ export default function App() {
   // and in-progress employee flow unchanged.
   useEffect(() => {
     if (isLocked || !currentUser || permissionService.isClockingTerminalUser(currentUser)) return;
-    // Local/Netlify preview ONLY: allow navigation to the isolated Material
-    // demonstration without changing the production permission engine.
-    if (appMode==='material_preview' && typeof window!=='undefined' &&
-      (['localhost','127.0.0.1'].includes(window.location.hostname) ||
-       window.location.hostname.includes('deploy-preview-') ||
-       window.location.hostname.includes('branch-'))) return;
     if (!permissionService.canAccessMode(currentUser, appMode, layoutMode)) {
       const route = permissionService.getInitialModeAndView(currentUser, layoutMode);
       if (route.appMode !== appMode) {
@@ -2552,17 +2546,9 @@ TS Joinery Kanban System`
                   </div>
                 )}
 
-                {/* Isolated Material preview is deliberately absent from production UI. */}
-                {typeof window !== 'undefined' && (['localhost','127.0.0.1'].includes(window.location.hostname) || window.location.hostname.includes('deploy-preview-') || window.location.hostname.includes('branch-')) && (
-                  <div className="mb-3">
-                    <button disabled={isLocked} onClick={()=>setAppMode('material_preview')}
-                      className={`w-full flex items-center space-x-3.5 p-3 lg:p-4 rounded-2xl border border-amber-500/20 text-amber-300 hover:bg-amber-500/10 ${appMode==='material_preview'?'bg-amber-500/15':''}`}>
-                      <Icon name="package" size={18}/><span className="font-black uppercase text-xs tracking-wider">Material (Preview)</span>
-                    </button>
-                  </div>
-                )}
                 {/* Management Hub Section */}
                 {(
+                  permissionService.canAccessMode(currentUser, 'material_preview', layoutMode) ||
                   permissionService.canAccessMode(currentUser, 'product_master', layoutMode) ||
                   permissionService.canAccessMode(currentUser, 'purchase_orders', layoutMode) ||
                   permissionService.canAccessMode(currentUser, 'dispatch', layoutMode) ||
@@ -2578,6 +2564,18 @@ TS Joinery Kanban System`
                       {isLocked && <span className="p-1 bg-red-500/10 text-red-500 border border-red-500/20 rounded text-[8px] font-bold uppercase tracking-widest font-sans">Locked</span>}
                     </div>
                     <div className="space-y-2 font-sans">
+                      {typeof window !== 'undefined' &&
+                        (['localhost','127.0.0.1'].includes(window.location.hostname) ||
+                          window.location.hostname.includes('deploy-preview-') ||
+                          window.location.hostname.includes('branch-')) &&
+                        permissionService.canAccessMode(currentUser, 'material_preview', layoutMode) && (
+                        <button disabled={isLocked} onClick={() => setAppMode('material_preview')}
+                          className={`w-full flex items-center space-x-3.5 p-3 lg:p-4 rounded-2xl transition-all ${isLocked ? 'opacity-40 cursor-not-allowed' : ''} ${appMode === 'material_preview' ? 'bg-cyan-600/10 border border-cyan-500/30 text-cyan-400' : 'hover:bg-white/5 text-gray-400 hover:text-white'}`}>
+                          <Icon name="package" size={18} />
+                          <span className="font-black uppercase text-xs tracking-wider">Material (Preview)</span>
+                        </button>
+                      )}
+
                       {permissionService.canAccessMode(currentUser, 'product_master', layoutMode) && (
                         <button 
                           disabled={isLocked}
@@ -2764,8 +2762,16 @@ TS Joinery Kanban System`
                   />
                 )}
 
-                {appMode === 'material_preview' && currentUser && (
-                  <MaterialStockPreview user={{name:currentUser.name,email:currentUser.email,role:currentUser.role}}/>
+                {appMode === 'material_preview' && currentUser &&
+                  permissionService.canAccessMode(currentUser, 'material_preview', layoutMode) && (
+                  <MaterialStockPreview
+                    user={{name:currentUser.name,email:currentUser.email,role:currentUser.role}}
+                    permissions={{
+                      canAdd: permissionService.hasPermission(currentUser, 'Material Stock', 'Create', layoutMode),
+                      canCount: permissionService.hasPermission(currentUser, 'Material Stock', 'Process', layoutMode),
+                      canCorrect: permissionService.hasPermission(currentUser, 'Material Stock', 'Edit', layoutMode)
+                    }}
+                  />
                 )}
 
                 {appMode === 'purchase_orders' && (
