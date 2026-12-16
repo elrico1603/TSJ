@@ -2765,6 +2765,7 @@ TS Joinery Kanban System`
                 {appMode === 'material_preview' && currentUser &&
                   permissionService.canAccessMode(currentUser, 'material_preview', layoutMode) && (
                   <MaterialStockPreview
+                    device={layoutMode}
                     user={{name:currentUser.name,email:currentUser.email,role:currentUser.role}}
                     permissions={{
                       canAdd: permissionService.hasPermission(currentUser, 'Material Stock', 'Create', layoutMode),
