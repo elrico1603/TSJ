@@ -21,6 +21,7 @@ const id=()=>globalThis.crypto?.randomUUID?.()||String(Date.now())+Math.random()
 const fmt=(date:string)=>new Date(date).toLocaleString('en-ZA',{dateStyle:'medium',timeStyle:'short'});
 const cell='bg-[#0b0c0e] border border-white/15 text-white rounded-xl px-3 py-2 outline-none focus:border-cyan-500';
 const btn='rounded-xl px-4 py-2.5 font-bold text-xs uppercase tracking-wide disabled:opacity-30 transition-colors';
+const validQty=(str:string)=>str.trim()!==''&&Number.isFinite(Number(str))&&Number(str)>=0&&Math.round(Number(str)*2)===Number(str)*2;
 const previewHost=()=>typeof window!=='undefined'&&(['localhost','127.0.0.1'].includes(location.hostname)||location.hostname.includes('deploy-preview-')||location.hostname.includes('branch-'));
 export function MaterialStockPreview({user,permissions,device}:{user:{name?:string;email?:string;role?:string};permissions:{canAdd:boolean;canCount:boolean;canCorrect:boolean};device:Device}){
   const remote=materialApiConfigured();
@@ -105,7 +106,6 @@ export function MaterialStockPreview({user,permissions,device}:{user:{name?:stri
     }
     setDescription('');setSize('');setMinimum('0');setMessage('Material added to preview catalogue.');
   };
-  const validQty=(str:string)=>str.trim()!==''&&Number.isFinite(Number(str))&&Number(str)>=0&&Math.round(Number(str)*2)===Number(str)*2;
   const prepare=()=>{
     if(!permissions.canCount){setMessage('You are not authorized to submit stock counts.');return;}
     if(current||!store.materials.length)return;
