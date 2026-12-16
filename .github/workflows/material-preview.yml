@@ -5,6 +5,12 @@ on:
     paths:
       - 'src/components/MaterialStockPreview.tsx'
       - 'src/App.tsx'
+      - 'src/services/permissionService.ts'
+      - 'server/materialStockApi.ts'
+      - 'server/materialStockCore.ts'
+      - 'server.ts'
+      - 'scripts/test-material-stock-core.ts'
+      - 'docs/MATERIAL-STOCK-REQUIREMENTS.md'
       - '.github/workflows/material-preview.yml'
 permissions:
   contents: read
