@@ -21,7 +21,7 @@ const fmt=(date:string)=>new Date(date).toLocaleString('en-ZA',{dateStyle:'mediu
 const cell='bg-[#0b0c0e] border border-white/15 text-white rounded-xl px-3 py-2 outline-none focus:border-cyan-500';
 const btn='rounded-xl px-4 py-2.5 font-bold text-xs uppercase tracking-wide disabled:opacity-30 transition-colors';
 const previewHost=()=>typeof window!=='undefined'&&(['localhost','127.0.0.1'].includes(location.hostname)||location.hostname.includes('deploy-preview-')||location.hostname.includes('branch-'));
-export function MaterialStockPreview({user}:{user:{name?:string;email?:string;role?:string}}){
+export function MaterialStockPreview({user,permissions}:{user:{name?:string;email?:string;role?:string};permissions:{canAdd:boolean;canCount:boolean;canCorrect:boolean}}){
   const [store,setStore]=useState<Store>(read);
   const [month,setMonth]=useState(monthNow());
   const [description,setDescription]=useState('');
@@ -33,7 +33,10 @@ export function MaterialStockPreview({user}:{user:{name?:string;email?:string;ro
   const [history,setHistory]=useState(false);
   const [editing,setEditing]=useState<{countId:string;materialId:string;value:string;reason:string}|null>(null);
   const [message,setMessage]=useState('');
-  const isAdmin=/^(super\s*admin|super\s*user|administrator|admin)$/i.test(String(user.role||'').trim());
+  // Preview UI checks are not server-side authorization. Historical correction
+  // additionally requires an authorized admin/super user; the live backend must
+  // independently verify the same identity and functional permission.
+  const isAdmin=/^(super\s*admin|super\s*user|administrator|admin)$/i.test(String(user.role||'').trim()) && permissions.canCorrect;
   const current=store.counts.find(c=>c.month===month);
   const ordered=[...store.counts].sort((a,b)=>b.month.localeCompare(a.month));
   const prior=ordered.find(c=>c.month<month);
@@ -58,6 +61,7 @@ export function MaterialStockPreview({user}:{user:{name?:string;email?:string;ro
   },[values,draft,current]);
   const save=(s:Store)=>{setStore(s);localStorage.setItem(KEY,JSON.stringify(s));};
   const add=()=>{
+    if(!permissions.canAdd){setMessage('You are not authorized to add materials.');return;}
     const d=description.trim(),sz=size.trim();
     if(!d||!sz){setMessage('Description and size are required.');return;}
     if(store.materials.some(m=>m.description.toLowerCase()===d.toLowerCase()&&m.size.toLowerCase()===sz.toLowerCase())){
@@ -70,6 +74,7 @@ export function MaterialStockPreview({user}:{user:{name?:string;email?:string;ro
   };
   const validQty=(str:string)=>str.trim()!==''&&Number.isFinite(Number(str))&&Number(str)>=0&&Math.round(Number(str)*2)===Number(str)*2;
   const prepare=()=>{
+    if(!permissions.canCount){setMessage('You are not authorized to submit stock counts.');return;}
     if(current||!store.materials.length)return;
     if(store.materials.some(m=>!validQty(draft[m.id]??''))){
       setMessage('Enter all quantities first. Zero is allowed; halves are allowed.');return;
@@ -77,6 +82,7 @@ export function MaterialStockPreview({user}:{user:{name?:string;email?:string;ro
     setMessage('');setConfirm(true);
   };
   const submit=()=>{
+    if(!permissions.canCount){setConfirm(false);setMessage('You are not authorized to submit stock counts.');return;}
     if(current)return;
     const at=new Date().toISOString();
     const rows=store.materials.map(m=>({materialId:m.id,quantity:Number(draft[m.id]),previous:latest(prior,m.id)}));
@@ -121,7 +127,7 @@ export function MaterialStockPreview({user}:{user:{name?:string;email?:string;ro
         {values.map(m=><div className="grid grid-cols-[minmax(0,1fr)_70px_100px] items-center gap-2 py-3 border-b border-white/5" key={m.id}>
           <div className="min-w-0"><p className="text-sm font-semibold break-words">{m.description}</p><p className="text-xs text-gray-400">{m.size} · {m.unit}</p></div>
           <span className="text-center text-gray-400 text-sm">{m.previous??'—'}</span>
-          {current?<span className="text-right font-black text-cyan-300 text-lg">{m.current===null?'—':digits(m.current)}</span>:
+          {current||!permissions.canCount?<span className="text-right font-black text-cyan-300 text-lg">{m.current===null?'—':digits(m.current)}</span>:
             <input aria-label={'New quantity for '+m.description+' '+m.size} inputMode="decimal" type="number" min="0" step="0.5" placeholder="QTY" value={draft[m.id]??''} onChange={e=>setDraft(x=>({...x,[m.id]:e.target.value}))} className={cell+' w-full text-right font-bold'}/>}
         </div>)}
         {!values.length&&<p className="text-center py-10 text-gray-400">The list is empty. Frans can add the first materials below.</p>}
@@ -139,10 +145,10 @@ export function MaterialStockPreview({user}:{user:{name?:string;email?:string;ro
         <p className="mt-2 text-[11px] text-gray-400">Differences from previous stock takes do not prove purchases or usage. Those require separate movement records.</p>
         <div className="flex flex-wrap items-center justify-between gap-3 mt-5">
           <p className="text-xs text-gray-400">{current?'Locked. Only an authorized admin may amend a historical count.':'Submitted counts cannot be edited by stock counters.'}</p>
-          {!current&&<button onClick={prepare} disabled={!values.length} className={btn+' bg-cyan-600 hover:bg-cyan-500'}>Final Stock Count & Submit</button>}
+          {!current&&permissions.canCount&&<button onClick={prepare} disabled={!values.length} className={btn+' bg-cyan-600 hover:bg-cyan-500'}>Final Stock Count & Submit</button>}
         </div>
       </section>
-      <section className="bg-[#15171a] border border-white/10 rounded-2xl p-4 sm:p-6">
+      {permissions.canAdd&&<section className="bg-[#15171a] border border-white/10 rounded-2xl p-4 sm:p-6">
         <h2 className="font-black uppercase mb-1">+ Add Material</h2>
         <p className="text-xs text-gray-400 mb-4">Start with a blank list. Frans sets up items; future new material can be added without changing old counts.</p>
         <div className="grid grid-cols-1 sm:grid-cols-4 gap-2">
@@ -151,7 +157,7 @@ export function MaterialStockPreview({user}:{user:{name?:string;email?:string;ro
           <select aria-label="Unit" className={cell} value={unit} onChange={e=>setUnit(e.target.value)}><option>boards</option><option>pieces</option><option>lengths</option><option>sheets</option></select>
           <button onClick={add} className={btn+' bg-emerald-700 hover:bg-emerald-600'}>+ Add</button>
         </div>
-      </section>
+      </section>}
     </>}
     {history&&<section className="bg-[#15171a] border border-white/10 rounded-2xl p-4 sm:p-6 space-y-4">
       <h2 className="font-black uppercase text-lg">Previous Stock Counts</h2>
