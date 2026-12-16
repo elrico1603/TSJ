@@ -1,4 +1,5 @@
-import React,{useMemo,useState} from 'react';
+import React,{useEffect,useMemo,useState} from 'react';
+import { materialStockApi, materialApiConfigured, type Device } from '../services/materialStockApi';
 
 type Material={id:string;description:string;size:string;unit:string;minimum:number;createdAt:string};
 type Row={materialId:string;quantity:number;previous:number|null};
@@ -21,8 +22,31 @@ const fmt=(date:string)=>new Date(date).toLocaleString('en-ZA',{dateStyle:'mediu
 const cell='bg-[#0b0c0e] border border-white/15 text-white rounded-xl px-3 py-2 outline-none focus:border-cyan-500';
 const btn='rounded-xl px-4 py-2.5 font-bold text-xs uppercase tracking-wide disabled:opacity-30 transition-colors';
 const previewHost=()=>typeof window!=='undefined'&&(['localhost','127.0.0.1'].includes(location.hostname)||location.hostname.includes('deploy-preview-')||location.hostname.includes('branch-'));
-export function MaterialStockPreview({user,permissions}:{user:{name?:string;email?:string;role?:string};permissions:{canAdd:boolean;canCount:boolean;canCorrect:boolean}}){
-  const [store,setStore]=useState<Store>(read);
+export function MaterialStockPreview({user,permissions,device}:{user:{name?:string;email?:string;role?:string};permissions:{canAdd:boolean;canCount:boolean;canCorrect:boolean};device:Device}){
+  const remote=materialApiConfigured();
+  const [store,setStore]=useState<Store>(()=>remote?empty:read());
+  const [busy,setBusy]=useState(false);
+  useEffect(()=>{
+    if(!remote)return;
+    let live=true;
+    setBusy(true);
+    materialStockApi.read(device).then(result=>{
+      if(!live)return;
+      setStore({
+        materials:result.materials,
+        counts:result.counts.map(c=>({
+          id:c.id,month:c.month,createdAt:c.submittedAt,submittedAt:c.submittedAt,
+          submittedBy:c.submittedBy,
+          rows:c.rows,revisions:c.revisions.map(r=>({
+            by:r.editedBy,at:r.editedAt,materialId:r.materialId,
+            before:r.oldQuantity,after:r.newQuantity,reason:r.reason
+          }))
+        }))
+      });
+    }).catch(e=>{if(live)setMessage('Secure stock backend unavailable: '+String(e.message||e));})
+      .finally(()=>{if(live)setBusy(false);});
+    return ()=>{live=false;};
+  },[remote,device]);
   const [month,setMonth]=useState(monthNow());
   const [description,setDescription]=useState('');
   const [size,setSize]=useState('');
@@ -59,8 +83,8 @@ export function MaterialStockPreview({user,permissions}:{user:{name?:string;emai
       (current?Number(v.current??0):Number(draft[v.id]))>v.previous!).length;
     return {items:rows.length,units:counted,low,decreased,increased};
   },[values,draft,current]);
-  const save=(s:Store)=>{setStore(s);localStorage.setItem(KEY,JSON.stringify(s));};
-  const add=()=>{
+  const save=(s:Store)=>{setStore(s);if(!remote)localStorage.setItem(KEY,JSON.stringify(s));};
+  const add=async()=>{
     if(!permissions.canAdd){setMessage('You are not authorized to add materials.');return;}
     const d=description.trim(),sz=size.trim();
     if(!d||!sz){setMessage('Description and size are required.');return;}
@@ -69,7 +93,16 @@ export function MaterialStockPreview({user,permissions}:{user:{name?:string;emai
     }
     const min=Number(minimum);
     if(!Number.isFinite(min)||min<0){setMessage('Invalid minimum stock.');return;}
-    save({...store,materials:[...store.materials,{id:id(),description:d,size:sz,unit,minimum:min,createdAt:new Date().toISOString()}]});
+    if(remote){
+      setBusy(true);
+      try{
+        const result=await materialStockApi.add({description:d,size:sz,unit,minimum:min},device);
+        save({...store,materials:[...store.materials,result.material]});
+      }catch(e){setMessage('Could not save material: '+String((e as Error).message));setBusy(false);return;}
+      setBusy(false);
+    }else{
+      save({...store,materials:[...store.materials,{id:id(),description:d,size:sz,unit,minimum:min,createdAt:new Date().toISOString()}]});
+    }
     setDescription('');setSize('');setMinimum('0');setMessage('Material added to preview catalogue.');
   };
   const validQty=(str:string)=>str.trim()!==''&&Number.isFinite(Number(str))&&Number(str)>=0&&Math.round(Number(str)*2)===Number(str)*2;
@@ -81,21 +114,50 @@ export function MaterialStockPreview({user,permissions}:{user:{name?:string;emai
     }
     setMessage('');setConfirm(true);
   };
-  const submit=()=>{
+  const submit=async()=>{
     if(!permissions.canCount){setConfirm(false);setMessage('You are not authorized to submit stock counts.');return;}
     if(current)return;
     const at=new Date().toISOString();
     const rows=store.materials.map(m=>({materialId:m.id,quantity:Number(draft[m.id]),previous:latest(prior,m.id)}));
-    save({...store,counts:[...store.counts,{id:id(),month,createdAt:at,submittedAt:at,submittedBy:user.name||user.email||'Preview user',rows,revisions:[]}]});
-    setConfirm(false);setMessage('PREVIEW ONLY: count locked in this browser. No email was sent. Secure server and email integration required.');
+    if(remote){
+      setBusy(true);
+      try{
+        const result=await materialStockApi.submit(month,rows.map(({materialId,quantity})=>({materialId,quantity})),device);
+        const c=result.count;
+        save({...store,counts:[...store.counts,{
+          id:c.id,month:c.month,createdAt:c.submittedAt,submittedAt:c.submittedAt,
+          submittedBy:c.submittedBy,rows:c.rows,revisions:[]
+        }]});
+        setMessage('Count submitted and locked on server. Email: '+result.emailStatus+' (not sent until delivery is confirmed).');
+      }catch(e){setMessage('Submission failed; no local count was locked: '+String((e as Error).message));setBusy(false);setConfirm(false);return;}
+      setBusy(false);
+    }else{
+      save({...store,counts:[...store.counts,{id:id(),month,createdAt:at,submittedAt:at,submittedBy:user.name||user.email||'Preview user',rows,revisions:[]}]});
+    }
+    setConfirm(false);if(!remote)setMessage('PREVIEW ONLY: count locked in this browser. No email was sent. Secure server and email integration required.');
   };
-  const revise=()=>{
+  const revise=async()=>{
     if(!isAdmin||!editing)return;
     const target=store.counts.find(c=>c.id===editing.countId);
     const before=latest(target,editing.materialId);
     if(before===null||!validQty(editing.value)||editing.reason.trim().length<5)return;
     const revision:Revision={by:user.name||user.email||'Administrator',at:new Date().toISOString(),materialId:editing.materialId,before,after:Number(editing.value),reason:editing.reason.trim()};
-    save({...store,counts:store.counts.map(c=>c.id===editing.countId?{...c,revisions:[...c.revisions,revision]}:c)});
+    if(remote){
+      setBusy(true);
+      try{
+        const result=await materialStockApi.correct(target!.month,editing.materialId,Number(editing.value),editing.reason,device);
+        const c=result.count;
+        save({...store,counts:store.counts.map(x=>x.id===editing.countId?{
+          ...x,revisions:c.revisions.map(r=>({
+            by:r.editedBy,at:r.editedAt,materialId:r.materialId,before:r.oldQuantity,
+            after:r.newQuantity,reason:r.reason
+          }))
+        }:x)});
+      }catch(e){setMessage('Correction rejected: '+String((e as Error).message));setBusy(false);return;}
+      setBusy(false);
+    }else{
+      save({...store,counts:store.counts.map(c=>c.id===editing.countId?{...c,revisions:[...c.revisions,revision]}:c)});
+    }
     setEditing(null);
     setMessage('Authorized preview correction recorded with old/new values and audit history.');
   };
@@ -112,7 +174,7 @@ export function MaterialStockPreview({user,permissions}:{user:{name?:string;emai
         </div>
       </div>
       <p className="mt-4 text-xs rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-amber-200">
-        ISOLATED UI DEMO — Stored only in this browser. Nothing is sent to Firestore, Frans or production. Final server-enforced locks and automatic email must be verified before release.
+        {remote?'SECURE BACKEND MODE — Only verified Firebase identities and user permissions may submit. Email delivery status is not yet connected.':'ISOLATED UI DEMO — Stored only in this browser. Nothing is sent to Firestore, Frans or production. Final server-enforced locks and automatic email must be verified before release.'}
       </p>
     </header>
     {message&&<div role="status" className="rounded-xl bg-cyan-950/50 border border-cyan-600/40 p-3 text-sm">{message}</div>}
@@ -145,7 +207,7 @@ export function MaterialStockPreview({user,permissions}:{user:{name?:string;emai
         <p className="mt-2 text-[11px] text-gray-400">Differences from previous stock takes do not prove purchases or usage. Those require separate movement records.</p>
         <div className="flex flex-wrap items-center justify-between gap-3 mt-5">
           <p className="text-xs text-gray-400">{current?'Locked. Only an authorized admin may amend a historical count.':'Submitted counts cannot be edited by stock counters.'}</p>
-          {!current&&permissions.canCount&&<button onClick={prepare} disabled={!values.length} className={btn+' bg-cyan-600 hover:bg-cyan-500'}>Final Stock Count & Submit</button>}
+          {!current&&permissions.canCount&&<button onClick={prepare} disabled={busy||!values.length} className={btn+' bg-cyan-600 hover:bg-cyan-500'}>Final Stock Count & Submit</button>}
         </div>
       </section>
       {permissions.canAdd&&<section className="bg-[#15171a] border border-white/10 rounded-2xl p-4 sm:p-6">
@@ -155,7 +217,7 @@ export function MaterialStockPreview({user,permissions}:{user:{name?:string;emai
           <input aria-label="Wood description" placeholder="Description" value={description} onChange={e=>setDescription(e.target.value)} className={cell}/>
           <input aria-label="Dimensions or size" placeholder="Dimensions / thickness (mm)" value={size} onChange={e=>setSize(e.target.value)} className={cell}/>
           <select aria-label="Unit" className={cell} value={unit} onChange={e=>setUnit(e.target.value)}><option>boards</option><option>pieces</option><option>lengths</option><option>sheets</option></select>
-          <button onClick={add} className={btn+' bg-emerald-700 hover:bg-emerald-600'}>+ Add</button>
+          <button disabled={busy} onClick={add} className={btn+' bg-emerald-700 hover:bg-emerald-600'}>+ Add</button>
         </div>
       </section>}
     </>}
@@ -178,7 +240,7 @@ export function MaterialStockPreview({user,permissions}:{user:{name?:string;emai
         <p className="text-amber-300 text-sm">If you submit, you will not be able to change the values later. Only administrators and super users may correct a past stock count, with a full audit trail.</p>
         <p className="text-xs text-gray-400">Preview only. Automatic email to Frans is not connected yet.</p>
         <div className="flex justify-end gap-3"><button className={btn+' bg-white/10'} onClick={()=>setConfirm(false)}>No</button>
-          <button className={btn+' bg-cyan-600'} onClick={submit}>Yes, Submit</button></div>
+          <button disabled={busy} className={btn+' bg-cyan-600'} onClick={submit}>Yes, Submit</button></div>
       </div>
     </div>}
     {editing&&<div role="dialog" aria-modal="true" aria-label="Correction" className="fixed inset-0 z-[500] bg-black/85 flex items-center justify-center p-4">
@@ -188,7 +250,7 @@ export function MaterialStockPreview({user,permissions}:{user:{name?:string;emai
         <input type="number" min="0" step="0.5" className={cell+' w-full'} value={editing.value} onChange={e=>setEditing(x=>x&&({...x,value:e.target.value}))}/>
         <textarea placeholder="Reason (required, at least 5 characters)" className={cell+' w-full'} value={editing.reason} onChange={e=>setEditing(x=>x&&({...x,reason:e.target.value}))}/>
         <div className="flex gap-3 justify-end"><button className={btn+' bg-white/10'} onClick={()=>setEditing(null)}>Cancel</button>
-          <button className={btn+' bg-amber-600'} onClick={revise}>Record correction</button></div>
+          <button disabled={busy} className={btn+' bg-amber-600'} onClick={revise}>Record correction</button></div>
       </div>
     </div>}
   </div>;
