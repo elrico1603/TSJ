@@ -71,3 +71,31 @@ until owner has tested and approved preview and production safety checks pass.
 Current PR #9 is an **isolated preview foundation, not a fully secured
 production module**. Do not represent localStorage locking as a security
 boundary. A completed Github CI build is not proof of email delivery.
+
+## Existing Users, Roles & Permissions integration (2026-12-16)
+
+Material Stock is registered in the central module registry and permission
+category **KANBAN** under the functional permission module **Material Stock**.
+It is presented beneath **Management Hub** only on isolated preview hosts.
+
+Permission actions (all denied by default until a named user's effective
+permissions are explicitly granted):
+- **View**: may see the Material Stock navigation entry and read counts.
+- **Create**: may add materials to the catalogue.
+- **Process**: may enter and submit a monthly stock count.
+- **Edit**: may correct submitted historical values **only if additionally an
+  Administrator or Super User**. The UI is not an authorization boundary.
+
+A user can receive a different set of functional permissions, device
+entitlements and branch assignments via the existing user permissions UI.
+Do not infer entitlement from the username, role label or membership alone.
+Frans needs View + Create as a catalogue manager; Sidwell needs View +
+Create + Process for adding newly discovered items and submitting counts.
+The owner must explicitly authorize actual user accounts in-app: no silent
+permission changes or bulk grants.
+
+**Security gate remains blocked:** This preview has browser-only data.
+No trusted backend permissions enforcement, Firestore persistence or real
+email has been shipped. Do not merge or deploy to production until
+server-authoritative identity resolution, branch scope, immutable transactional
+snapshots, audit and verified mail transport are implemented and tested.
