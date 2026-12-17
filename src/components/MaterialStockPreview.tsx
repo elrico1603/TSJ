@@ -51,8 +51,12 @@ export function MaterialStockPreview({user,permissions,device}:{user:{name?:stri
   },[remote]);
   useEffect(()=>{
     if(!remote)return;
+    const match=materialSessionMatches(user.email);
+    if(!match){setSecureReady(false);setStore(empty);}
     return materialAuth.onAuthStateChanged(()=>{
-      setSecureReady(materialSessionMatches(user.email));
+      const verified=materialSessionMatches(user.email);
+      setSecureReady(verified);
+      if(!verified)setStore(empty);
     });
   },[remote,user.email]);
   const connectSecure=async()=>{
@@ -67,7 +71,7 @@ export function MaterialStockPreview({user,permissions,device}:{user:{name?:stri
     finally{setAuthBusy(false);}
   };
   useEffect(()=>{
-    if(!remote||!secureReady)return;
+    if(!remote||!secureReady||!materialSessionMatches(user.email))return;
     let live=true;
     setBusy(true);
     materialStockApi.read(device).then(result=>{
@@ -86,7 +90,7 @@ export function MaterialStockPreview({user,permissions,device}:{user:{name?:stri
     }).catch(e=>{if(live)setMessage('Secure stock backend unavailable: '+String(e.message||e));})
       .finally(()=>{if(live)setBusy(false);});
     return ()=>{live=false;};
-  },[remote,device,secureReady]);
+  },[remote,device,secureReady,user.email]);
   const [month,setMonth]=useState(monthNow());
   const [description,setDescription]=useState('');
   const [size,setSize]=useState('');
@@ -279,7 +283,7 @@ export function MaterialStockPreview({user,permissions,device}:{user:{name?:stri
   };
   const selectedReport=store.counts.find(c=>c.id===viewReportId);
   if(!previewHost()&&!remote)return <p className="p-8 text-red-300">Material Stock is unavailable until the secured backend is configured.</p>;
-  if(remote&&!secureReady)return <section className="mx-auto max-w-xl rounded-3xl border border-cyan-500/30 bg-[#16191c] text-white p-6 space-y-4">
+  if(remote&&(!secureReady||!materialSessionMatches(user.email)))return <section className="mx-auto max-w-xl rounded-3xl border border-cyan-500/30 bg-[#16191c] text-white p-6 space-y-4">
     <h1 className="text-2xl font-black uppercase">Connect Secure Material Stock</h1>
     <p className="text-gray-400 text-sm">Use your individually verified Firebase Materials login. This does not change your existing TimberSmith login or Clocking session. Your account must be approved by the administrator.</p>
     <form className="space-y-3" onSubmit={e=>{e.preventDefault();void connectSecure();}}>
