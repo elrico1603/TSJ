@@ -8,6 +8,15 @@ type Count={id:string;month:string;createdAt:string;submittedAt:string;submitted
 type Store={materials:Material[];counts:Count[]};
 const KEY='tsj_material_preview_local_only_v1';
 const empty:Store={materials:[],counts:[]};
+const draftKey=(month:string)=>KEY+'_draft_'+month;
+const readDraft=(month:string):Record<string,string>=>{
+  try{
+    const value=JSON.parse(localStorage.getItem(draftKey(month))||'{}');
+    if(!value||typeof value!=='object'||Array.isArray(value))return {};
+    return Object.fromEntries(Object.entries(value).filter(([k,v])=>
+      typeof k==='string'&&typeof v==='string'&&v.length<40)) as Record<string,string>;
+  }catch{return {};}
+};
 const read=():Store=>{
   try{
     const data=JSON.parse(localStorage.getItem(KEY)||'null');
@@ -53,7 +62,14 @@ export function MaterialStockPreview({user,permissions,device}:{user:{name?:stri
   const [size,setSize]=useState('');
   const [unit,setUnit]=useState('boards');
   const [minimum,setMinimum]=useState('0');
-  const [draft,setDraft]=useState<Record<string,string>>({});
+  const [draft,setDraft]=useState<Record<string,string>>(()=>remote?{}:readDraft(monthNow()));
+  useEffect(()=>{
+    // Unsumbitted demo values survive navigating to another module or refreshing.
+    // Never write private drafts into a production Firestore collection.
+    if(!remote){
+      try{localStorage.setItem(draftKey(month),JSON.stringify(draft));}catch{}
+    }
+  },[draft,month,remote]);
   const [confirm,setConfirm]=useState(false);
   const [history,setHistory]=useState(false);
   const [editing,setEditing]=useState<{countId:string;materialId:string;value:string;reason:string}|null>(null);
@@ -151,7 +167,12 @@ export function MaterialStockPreview({user,permissions,device}:{user:{name?:stri
     }else{
       save({...store,counts:[...store.counts,{id:id(),month,createdAt:at,submittedAt:at,submittedBy:user.name||user.email||'Preview user',rows,revisions:[]}]});
     }
-    setConfirm(false);if(!remote)setMessage('PREVIEW ONLY: count locked in this browser. No email was sent. Secure server and email integration required.');
+    setConfirm(false);
+    setDraft({});
+    if(!remote){
+      try{localStorage.removeItem(draftKey(month));}catch{}
+      setMessage('PREVIEW ONLY: count locked in this browser. No email was sent. Secure server and email integration required.');
+    }
   };
   const revise=async()=>{
     if(!isAdmin||!editing)return;
@@ -187,7 +208,7 @@ export function MaterialStockPreview({user,permissions,device}:{user:{name?:stri
           <p className="text-gray-400 text-sm mt-1">Description and size on the left. Counted quantity on the right.</p></div>
         <div className="flex flex-wrap gap-2">
           <button className={btn+' bg-white/10'} onClick={()=>setHistory(x=>!x)}>{history?'Current Stock':'Previous Records'}</button>
-          <label className="text-xs flex items-center gap-2">Month <input type="month" className={cell} value={month} onChange={e=>{setMonth(e.target.value);setDraft({});setMessage('');setInvalidIds([]);setAttemptedSubmit(false);setShowSubmitHelp(false);}}/></label>
+          <label className="text-xs flex items-center gap-2">Month <input type="month" className={cell} value={month} onChange={e=>{setMonth(e.target.value);setDraft(remote?{}:readDraft(e.target.value));setMessage('');setInvalidIds([]);setAttemptedSubmit(false);setShowSubmitHelp(false);}}/></label>
         </div>
       </div>
       <p className="mt-4 text-xs rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-amber-200">
