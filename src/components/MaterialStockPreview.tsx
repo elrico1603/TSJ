@@ -240,14 +240,6 @@ export function MaterialStockPreview({user,permissions,device}:{user:{name?:stri
       materialId:r.materialId,after:r.after,by:r.by,at:r.at,before:r.before,reason:r.reason
     }))
   });
-  const downloadReport=(count:Count)=>{
-    const blob=new Blob([reportText(reportFor(count),store.materials)],{type:'text/plain;charset=utf-8'});
-    const url=URL.createObjectURL(blob);
-    const anchor=document.createElement('a');
-    anchor.href=url;anchor.download='TimberSmith-Material-Stock-'+count.month+'.txt';
-    document.body.appendChild(anchor);anchor.click();anchor.remove();
-    setTimeout(()=>URL.revokeObjectURL(url),1000);
-  };
   const printReport=(count:Count)=>{
     if(!permissions.canPrint){setMessage('Printing is not permitted for this user.');return;}
     // Open synchronously to avoid popup blocking. HTML is escaped by reporting helper.
