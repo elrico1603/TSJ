@@ -8,10 +8,21 @@ import type { MaterialItem, MaterialCountRecord } from '../../server/materialSto
  */
 const env = (import.meta as unknown as {env:Record<string,string|undefined>}).env;
 const base = (env.VITE_MATERIAL_STOCK_API_BASE_URL || '').replace(/\/$/,'');
-export const materialApiConfigured = () => !!base && (
-  /^https:\/\//.test(base) || /^http:\/\/localhost(?::\d+)?/.test(base) ||
-  /^http:\/\/127\.0\.0\.1(?::\d+)?/.test(base)
-);
+export const materialApiConfigured = () => {
+  const validUrl=/^https:\/\//.test(base) ||
+    /^http:\/\/localhost(?::\d+)?/.test(base) ||
+    /^http:\/\/127\.0\.0\.1(?::\d+)?/.test(base);
+  if(!base || !validUrl)return false;
+  if(typeof window!=='undefined'){
+    const host=window.location.hostname.toLowerCase();
+    const preview=host.includes('deploy-preview-')||host.includes('branch-');
+    if(preview && env.VITE_MATERIAL_PREVIEW_BACKEND_ALLOWED!=='I_VERIFIED_ISOLATED_STAGING')return false;
+    if(['localhost','127.0.0.1'].includes(host)&&
+       !/^http:\/\/(?:localhost|127\.0\.0\.1)(?::\d+)?/.test(base)&&
+       env.VITE_MATERIAL_PREVIEW_BACKEND_ALLOWED!=='I_VERIFIED_ISOLATED_STAGING')return false;
+  }
+  return true;
+};
 export type Device = 'phone'|'tablet'|'desktop';
 async function call<T>(path:string,device:Device,method:'GET'|'POST'='GET',payload?:unknown):Promise<T>{
   if(!materialApiConfigured())throw Error('MATERIAL_BACKEND_UNCONFIGURED');
