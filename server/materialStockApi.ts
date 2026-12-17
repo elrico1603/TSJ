@@ -1,7 +1,7 @@
 /**
  * Material Stock server API. Isolated collections and disabled by default.
  * Never use a browser role string or client-supplied email as authorization.
- * Requires signed administrator-provisioned tsj_app_user_id claim.
+ * Requires a verified named Firebase Auth identity and explicit, administrator-provisioned UID binding.
  */
 import { Router, type Request, type Response } from 'express';
 import { createHash } from 'node:crypto';
@@ -41,7 +41,7 @@ export function createMaterialStockRouter():Router {
     next();
   });
   async function identity(req:Request, action:MaterialAction){
-    const token=/^Bearer (\\S+)$/.exec(req.headers.authorization||'')?.[1];
+    const token=/^Bearer (\S+)$/.exec(req.headers.authorization||'')?.[1];
     if(!token||token.length>8192)throw Error('UNAUTHORIZED');
     const decoded=await getAuth(getFirebaseAdminApp()).verifyIdToken(token,true).catch(()=>null);
     // A local TS Hub session and an anonymous Firebase credential are never
