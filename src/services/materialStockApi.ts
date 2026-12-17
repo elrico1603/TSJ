@@ -1,4 +1,4 @@
-import { auth } from '../firebase';
+import { materialAuth } from './materialStockAuth';
 import type { MaterialItem, MaterialCountRecord } from '../../server/materialStockCore';
 
 /**
@@ -15,8 +15,8 @@ export const materialApiConfigured = () => !!base && (
 export type Device = 'phone'|'tablet'|'desktop';
 async function call<T>(path:string,device:Device,method:'GET'|'POST'='GET',payload?:unknown):Promise<T>{
   if(!materialApiConfigured())throw Error('MATERIAL_BACKEND_UNCONFIGURED');
-  const user=auth.currentUser;
-  if(!user)throw Error('MATERIAL_LOGIN_REQUIRED');
+  const user=materialAuth.currentUser;
+  if(!user || user.isAnonymous || !user.emailVerified)throw Error('MATERIAL_VERIFIED_LOGIN_REQUIRED');
   const token=await user.getIdToken();
   const response=await fetch(base+'/api/material-stock'+path,{
     method,
