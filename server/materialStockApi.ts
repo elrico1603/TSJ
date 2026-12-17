@@ -80,8 +80,8 @@ export function createMaterialStockRouter():Router {
       const a=await identity(req,'Create');
       const raw=validateMaterial(req.body);
       // Stable IDs prevent concurrent duplicates, including across devices.
-      const normalized=[raw.description.trim().toLowerCase().replace(/\\s+/g,' '),
-        raw.size.trim().toLowerCase().replace(/\\s+/g,' '),raw.unit].join('|');
+      const normalized=[raw.description.trim().toLowerCase().replace(/\s+/g,' '),
+        raw.size.trim().toLowerCase().replace(/\s+/g,' '),raw.unit].join('|');
       const key=createHash('sha256').update(normalized).digest('hex');
       const ref=a.root.collection('materials').doc('MAT-'+key);
       const now=new Date().toISOString();
