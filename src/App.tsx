@@ -2785,7 +2785,9 @@ TS Joinery Kanban System`
                     permissions={{
                       canAdd: permissionService.hasPermission(currentUser, 'Material Stock', 'Create', layoutMode) || !materialApiConfigured(),
                       canCount: permissionService.hasPermission(currentUser, 'Material Stock', 'Process', layoutMode) || !materialApiConfigured(),
-                      canCorrect: permissionService.hasPermission(currentUser, 'Material Stock', 'Edit', layoutMode)
+                      canCorrect: permissionService.hasPermission(currentUser, 'Material Stock', 'Edit', layoutMode),
+                      canPrint: permissionService.hasPermission(currentUser, 'Material Stock', 'Print', layoutMode) || !materialApiConfigured(),
+                      canEmail: permissionService.hasPermission(currentUser, 'Material Stock', 'Export', layoutMode) || !materialApiConfigured()
                     }}
                   />
                 )}
