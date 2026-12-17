@@ -43,6 +43,12 @@ export function MaterialStockPreview({user,permissions,device}:{user:{name?:stri
   const [securePassword,setSecurePassword]=useState('');
   const [authError,setAuthError]=useState('');
   const [authBusy,setAuthBusy]=useState(false);
+  // On shared TimberSmith tablets, leaving Materials disconnects the privileged
+  // Firebase session while preserving the existing default Hub login.
+  useEffect(()=>{
+    if(!remote)return;
+    return ()=>{void materialAuth.signOut().catch(()=>{});};
+  },[remote]);
   useEffect(()=>{
     if(!remote)return;
     return materialAuth.onAuthStateChanged(()=>{
@@ -296,6 +302,10 @@ export function MaterialStockPreview({user,permissions,device}:{user:{name?:stri
           <h1 className="text-3xl font-black italic uppercase">Material Stock</h1>
           <p className="text-gray-400 text-sm mt-1">Description and size on the left. Counted quantity on the right.</p></div>
         <div className="flex flex-wrap gap-2">
+          {remote&&<button type="button" className={btn+' bg-red-800/60'}
+            onClick={()=>{void materialAuth.signOut();setSecureReady(false);setMessage('Secure Materials session disconnected.');}}>
+            Disconnect Materials
+          </button>}
           <button className={btn+' bg-white/10'} onClick={()=>setHistory(x=>!x)}>{history?'Current Stock':'Previous Records'}</button>
           <label className="text-xs flex items-center gap-2">Month <input type="month" className={cell} value={month} onChange={e=>{setMonth(e.target.value);setDraft(remote?{}:readDraft(e.target.value));setMessage('');setInvalidIds([]);setAttemptedSubmit(false);setShowSubmitHelp(false);}}/></label>
         </div>
