@@ -21,7 +21,7 @@
 3. **Email blocker:** No approved stock-count mail transport and delivery
    receipt exists. The existing Gmail sender is permissioned for Purchase
    Orders only and MUST NOT be reused as Materials authorization.
-   Current Preview 'Email Frans' merely opens a user-controlled draft.
+   Current Preview disables direct Email Frans because no verified sender/backend is connected.
 4. **Distribution blocker:** Netlify publishes a static React frontend.
    The secure API separately requires a verified Cloud Run backend deployment
    with origin/CORS, Firebase ADC and restricted environment flags.
@@ -94,7 +94,7 @@ verification steps, **not** confirmation that those gates have passed.
   `TSJ_MATERIAL_SENDER_EMAIL=<matching authorized Google mailbox>`.
 - The sender must already have consented to the Workspace Gmail send scope
   through the existing backend OAuth service. Neither a mock Gmail token nor a
-  browser mailto link counts as successful real delivery.
+  browser-side action counts as successful real delivery.
 - The backend records a single `emailReceipts/{month}` claim transaction and
   marks sent only when Gmail returns an actual message ID. Failed/ambiguous
   attempts are not automatically repeated; administrator reconciliation is
@@ -137,3 +137,15 @@ sets `VITE_MATERIAL_PREVIEW_BACKEND_ALLOWED=I_VERIFIED_ISOLATED_STAGING`.
 Localhost also ignores remote backend URLs by default. The Preview otherwise
 stays localStorage-only, even if Netlify inherits an API URL from production.
 Do not set that staging override against production Firestore.
+
+## Direct email only — 17 December 2026
+- Email Frans must send a report directly through the authenticated Materials
+  API endpoint `POST /api/material-stock/counts/:month/email`. It must not open
+  Outlook, `mailto:`, a local mail account or a separate email composer.
+- Sidwell's workstation does **not** need an email account configured.
+- A server-owned, approved Google Workspace sender and valid OAuth credential
+  are required; this must be verified in Cloud Run/Google Workspace before
+  allowing the email feature to be released.
+- UI email controls appear only when the secured API is configured. No Preview
+  email button masquerades as a real send.
+- CI includes a regression check to reject any Outlook/mailto behavior.
