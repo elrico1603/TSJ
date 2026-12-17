@@ -63,6 +63,16 @@ export const CENTRAL_MODULE_REGISTRY: ModuleDefinition[] = [
     permissionModules: ['Dispatch Creation', 'Receiving Inspection', 'Discrepancy Management', 'Waybills & Delivery Notes']
   },
   {
+    id: 'material_stock',
+    name: 'Material Stock',
+    category: 'Management',
+    description: 'Material catalogue, monthly stock counts and controlled historical corrections.',
+    supportsDevices: { phone: true, tablet: true, desktop: true, terminal: false },
+    appMode: 'material_preview',
+    icon: 'package',
+    permissionModules: ['Material Stock']
+  },
+  {
     id: 'product_master',
     name: 'Product Master',
     category: 'Management',
@@ -208,6 +218,7 @@ export const PERMISSION_CATEGORIES_CONFIG: ModuleCategoryGroup[] = [
     modules: [
       'Kanban Designer',
       'Product Master',
+      'Material Stock',
       'Print Templates',
       'QR Generation'
     ]
@@ -1141,6 +1152,9 @@ export const permissionService = {
 
       case 'product_master':
         return this.canAccessDeviceView(user, 'product_master', dev);
+
+      case 'material_preview':
+        return this.canAccessDeviceView(user, 'material_stock', dev);
 
       case 'orders':
         return this.canAccessDeviceView(user, 'orders', dev);

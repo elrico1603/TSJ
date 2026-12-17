@@ -50,6 +50,8 @@ import { generateNextKanbanNumber } from './services/kanbanService';
 import { UserProfileModal } from './components/UserProfileModal';
 import { ProductMasterHub } from './components/ProductMasterHub';
 import { PurchaseOrderHub } from './components/PurchaseOrderHub';
+import { MaterialStockPreview } from './components/MaterialStockPreview';
+import { materialApiConfigured } from './services/materialStockApi';
 import { companyService } from './services/companyService';
 import { CompanySettingsHub } from './components/CompanySettingsHub';
 import { SystemAdministrationHub } from './components/SystemAdministrationHub';
@@ -67,6 +69,14 @@ import { gmailClientService, OAuthNotice } from './services/gmailClientService';
 
 const { SUPER_USER_PIN } = SECURITY;
 
+// Isolated preview is deliberately not an authorization grant: only local demo
+// actions are enabled. Production data remains server-permission controlled.
+function isIsolatedMaterialPreviewHost(): boolean {
+  if(typeof window==='undefined')return false;
+  const host=window.location.hostname.toLowerCase();
+  return host==='localhost'||host==='127.0.0.1'||
+    host.includes('deploy-preview-')||host.includes('branch-');
+}
 export default function App() {
   // System Version State
   const [systemVersion, setSystemVersion] = useState<string>(() => {
@@ -192,6 +202,8 @@ export default function App() {
   // and in-progress employee flow unchanged.
   useEffect(() => {
     if (isLocked || !currentUser || permissionService.isClockingTerminalUser(currentUser)) return;
+    if (appMode==='material_preview' && isIsolatedMaterialPreviewHost() &&
+      !permissionService.isClockingTerminalUser(currentUser) && !materialApiConfigured()) return;
     if (!permissionService.canAccessMode(currentUser, appMode, layoutMode)) {
       const route = permissionService.getInitialModeAndView(currentUser, layoutMode);
       if (route.appMode !== appMode) {
@@ -2547,6 +2559,9 @@ TS Joinery Kanban System`
 
                 {/* Management Hub Section */}
                 {(
+                  (isIsolatedMaterialPreviewHost() && !materialApiConfigured() &&
+                    !permissionService.isClockingTerminalUser(currentUser)) ||
+                  permissionService.canAccessMode(currentUser, 'material_preview', layoutMode) ||
                   permissionService.canAccessMode(currentUser, 'product_master', layoutMode) ||
                   permissionService.canAccessMode(currentUser, 'purchase_orders', layoutMode) ||
                   permissionService.canAccessMode(currentUser, 'dispatch', layoutMode) ||
@@ -2562,6 +2577,17 @@ TS Joinery Kanban System`
                       {isLocked && <span className="p-1 bg-red-500/10 text-red-500 border border-red-500/20 rounded text-[8px] font-bold uppercase tracking-widest font-sans">Locked</span>}
                     </div>
                     <div className="space-y-2 font-sans">
+                      {(isIsolatedMaterialPreviewHost() || materialApiConfigured()) &&
+                        !permissionService.isClockingTerminalUser(currentUser) &&
+                        (permissionService.canAccessMode(currentUser, 'material_preview', layoutMode) ||
+                          (isIsolatedMaterialPreviewHost() && !materialApiConfigured())) && (
+                        <button disabled={isLocked} onClick={() => setAppMode('material_preview')}
+                          className={`w-full flex items-center space-x-3.5 p-3 lg:p-4 rounded-2xl transition-all ${isLocked ? 'opacity-40 cursor-not-allowed' : ''} ${appMode === 'material_preview' ? 'bg-cyan-600/10 border border-cyan-500/30 text-cyan-400' : 'hover:bg-white/5 text-gray-400 hover:text-white'}`}>
+                          <Icon name="package" size={18} />
+                          <span className="font-black uppercase text-xs tracking-wider">{materialApiConfigured()?'Material Stock':'Material (Preview)'}</span>
+                        </button>
+                      )}
+
                       {permissionService.canAccessMode(currentUser, 'product_master', layoutMode) && (
                         <button 
                           disabled={isLocked}
@@ -2745,6 +2771,24 @@ TS Joinery Kanban System`
                   <ProductMasterHub 
                     currentUser={currentUser}
                     announce={announce}
+                  />
+                )}
+
+                {appMode === 'material_preview' && currentUser &&
+                  (isIsolatedMaterialPreviewHost() || materialApiConfigured()) &&
+                  !permissionService.isClockingTerminalUser(currentUser) &&
+                  (permissionService.canAccessMode(currentUser, 'material_preview', layoutMode) ||
+                    (isIsolatedMaterialPreviewHost() && !materialApiConfigured())) && (
+                  <MaterialStockPreview
+                    device={layoutMode}
+                    user={{name:currentUser.name,email:currentUser.email,role:currentUser.role}}
+                    permissions={{
+                      canAdd: permissionService.hasPermission(currentUser, 'Material Stock', 'Create', layoutMode) || !materialApiConfigured(),
+                      canCount: permissionService.hasPermission(currentUser, 'Material Stock', 'Process', layoutMode) || !materialApiConfigured(),
+                      canCorrect: permissionService.hasPermission(currentUser, 'Material Stock', 'Edit', layoutMode),
+                      canPrint: permissionService.hasPermission(currentUser, 'Material Stock', 'Print', layoutMode) || !materialApiConfigured(),
+                      canEmail: permissionService.hasPermission(currentUser, 'Material Stock', 'Export', layoutMode) || !materialApiConfigured()
+                    }}
                   />
                 )}
 

@@ -1,0 +1,43 @@
+name: Material Stock isolated preview
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'src/components/MaterialStockPreview.tsx'
+      - 'src/App.tsx'
+      - 'src/services/materialStockReporting.ts'
+      - 'scripts/test-material-stock-reporting.ts'
+      - 'src/services/permissionService.ts'
+      - 'server/materialStockApi.ts'
+      - 'server/materialStockCore.ts'
+      - 'server/materialStockPermissions.ts'
+      - 'server/materialStockMail.ts'
+      - 'src/services/materialStockAuth.ts'
+      - 'src/services/materialStockApi.ts'
+      - 'scripts/provision-material-account.ts'
+      - 'scripts/test-material-stock-mail.ts'
+      - 'scripts/test-material-stock-permissions.ts'
+      - 'server.ts'
+      - 'scripts/test-material-stock-core.ts'
+      - 'docs/MATERIAL-STOCK-REQUIREMENTS.md'
+      - '.github/workflows/material-preview.yml'
+permissions:
+  contents: read
+jobs:
+  validate-preview:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      # Main's package lock is out of sync. Preview-only install.
+      - run: npm install --no-audit --no-fund --package-lock=false
+      - run: node --import tsx scripts/test-material-stock-core.ts
+      - run: node --import tsx scripts/test-material-stock-permissions.ts
+      - run: node --import tsx scripts/test-material-stock-reporting.ts
+      - run: node --import tsx scripts/test-material-stock-mail.ts
+      - run: npm run lint
+      - run: npm run build

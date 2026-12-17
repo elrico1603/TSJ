@@ -11,6 +11,7 @@ import { serverGemini } from './server/geminiService';
 import { gmailOAuthService, SendPOPayload } from './server/gmailOAuthService';
 import { sessionStore } from './server/sessionStore';
 import { createNotificationDeliveryRouter, notificationDeliveryEnabled } from './server/notificationDelivery';
+import { createMaterialStockRouter, materialStockEnabled } from './server/materialStockApi';
 import { StorageUploadRequest } from './src/types/storage';
 import { ChatGenerateRequest } from './src/types/chat';
 
@@ -41,6 +42,12 @@ async function startServer() {
     'http://localhost:3000',
     'http://localhost:5173'
   ]);
+  // Optional EXACT preview origin, never a wildcard or arbitrary caller-supplied
+  // domain. Only the backend operator may set this at deployment.
+  const materialPreviewOrigin=process.env.TSJ_MATERIAL_PREVIEW_ORIGIN||'';
+  if(/^https:\/\/deploy-preview-[0-9]+--timbersmith-terminal\.netlify\.app$/.test(materialPreviewOrigin)){
+    TRUSTED_ORIGINS.add(materialPreviewOrigin);
+  }
 
   // Cross-Origin Resource Sharing (CORS) with credentials support
   app.use((req, res, next) => {
@@ -57,7 +64,7 @@ async function startServer() {
       res.setHeader('Access-Control-Allow-Origin', origin);
       res.setHeader('Access-Control-Allow-Credentials', 'true');
       res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
-      res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+      res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-TSJ-Device');
     }
     if (req.method === 'OPTIONS') {
       return res.sendStatus(204);
@@ -75,6 +82,7 @@ async function startServer() {
 
   // Protected delivery is off until verified identity and database rules are in place.
   if (notificationDeliveryEnabled()) app.use('/api/notifications', createNotificationDeliveryRouter());
+  if (materialStockEnabled()) app.use('/api/material-stock', createMaterialStockRouter());
 
   // 1. Backend Health & Service Status
   app.get('/api/health', (req, res) => {
