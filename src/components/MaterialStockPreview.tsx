@@ -238,11 +238,11 @@ export function MaterialStockPreview({user,permissions,device}:{user:{name?:stri
     window.location.href=reportMailto(report,store.materials);
   };
   const selectedReport=store.counts.find(c=>c.id===viewReportId);
-  if(!previewHost())return <p className="p-8 text-red-300">Material Stock preview is disabled outside isolated preview hosts.</p>;
+  if(!previewHost()&&!remote)return <p className="p-8 text-red-300">Material Stock is unavailable until the secured backend is configured.</p>;
   return <div className="max-w-6xl mx-auto font-sans text-white space-y-5 pb-16">
     <header className="bg-[#16191c] border border-cyan-500/20 rounded-3xl p-5 sm:p-7">
       <div className="flex flex-wrap gap-3 items-center justify-between">
-        <div><p className="text-cyan-400 font-black tracking-[.2em] uppercase text-xs">TimberSmith Joinery · Preview only</p>
+        <div><p className="text-cyan-400 font-black tracking-[.2em] uppercase text-xs">TimberSmith Joinery · {remote?'Secure Stock':'Preview only'}</p>
           <h1 className="text-3xl font-black italic uppercase">Material Stock</h1>
           <p className="text-gray-400 text-sm mt-1">Description and size on the left. Counted quantity on the right.</p></div>
         <div className="flex flex-wrap gap-2">
