@@ -35,6 +35,9 @@ export const materialStockApi={
     call<{material:MaterialItem}>('/materials',device,'POST',data),
   submit:(month:string,rows:{materialId:string;quantity:number}[],device:Device)=>
     call<{count:MaterialCountRecord;emailStatus:string}>('/counts/'+encodeURIComponent(month),device,'POST',{rows}),
+  email:(month:string,device:Device)=>
+    call<{status:'sent';recipient:string;deliveredAt:string}>(
+      '/counts/'+encodeURIComponent(month)+'/email',device,'POST',{}),
   correct:(month:string,materialId:string,quantity:number,reason:string,device:Device)=>
     call<{count:MaterialCountRecord}>('/counts/'+encodeURIComponent(month)+'/correct',device,'POST',{materialId,quantity,reason})
 };
