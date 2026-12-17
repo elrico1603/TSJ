@@ -294,6 +294,11 @@ export function MaterialStockPreview({user,permissions,device}:{user:{name?:stri
         <div className="flex flex-wrap items-center justify-between gap-3 mt-5">
           <p className="text-xs text-gray-400">{current?'Locked. Only an authorized admin may amend a historical count.':'Submitted counts cannot be edited by stock counters.'}</p>
           {!current&&permissions.canCount&&<button type="button" onClick={prepare} disabled={busy||!values.length} className={btn+' bg-cyan-600 hover:bg-cyan-500'}>Final Stock Count & Submit</button>}
+          {current&&<div className="flex flex-wrap gap-2">
+            <button type="button" className={btn+' bg-white/10'} onClick={()=>setViewReportId(current.id)}>View Report</button>
+            {permissions.canPrint&&<button type="button" className={btn+' bg-cyan-700'} onClick={()=>printReport(current)}>Print Report</button>}
+            {permissions.canEmail&&<button type="button" className={btn+' bg-emerald-700'} onClick={()=>emailReport(current)}>Email Frans</button>}
+          </div>}
         </div>
         {!current&&permissions.canCount&&(
           <div className={'mt-3 rounded-xl border p-3 text-sm '+(showSubmitHelp?'border-amber-500 bg-amber-500/10 text-amber-100':'border-white/10 text-gray-400')} role={showSubmitHelp?'alert':undefined}>
