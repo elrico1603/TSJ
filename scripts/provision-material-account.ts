@@ -15,7 +15,7 @@ const id=value('--app-user-id').trim();
 const apply=args.includes('--apply');
 const valid=(s:string)=>/^[a-zA-Z0-9_-]{1,128}$/.test(s);
 if(process.env.TSJ_MATERIAL_PROVISION_PROJECT!=='timbersmithapp'||
-   !/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email)||!valid(id))
+   !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)||!valid(id))
   throw Error('Explicit project, valid company email and app-user-id required.');
 if((process.env.FIREBASE_PROJECT_ID && process.env.FIREBASE_PROJECT_ID!=='timbersmithapp') ||
    (process.env.GOOGLE_CLOUD_PROJECT_ID && process.env.GOOGLE_CLOUD_PROJECT_ID!=='timbersmithapp'))
