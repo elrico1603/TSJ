@@ -348,7 +348,7 @@ export function MaterialStockPreview({user,permissions,device}:{user:{name?:stri
           {current&&<div className="flex flex-wrap gap-2">
             <button type="button" className={btn+' bg-white/10'} onClick={()=>setViewReportId(current.id)}>View Report</button>
             {permissions.canPrint&&<button type="button" className={btn+' bg-cyan-700'} onClick={()=>printReport(current)}>Print Report</button>}
-            {permissions.canEmail&&<button type="button" className={btn+' bg-emerald-700'} onClick={()=>{void emailReport(current);}}>Email Frans</button>}
+            {remote&&permissions.canEmail&&<button type="button" className={btn+' bg-emerald-700'} onClick={()=>{void emailReport(current);}}>Email Frans</button>}
           </div>}
         </div>
         {!current&&permissions.canCount&&(
@@ -379,7 +379,7 @@ export function MaterialStockPreview({user,permissions,device}:{user:{name?:stri
           <div className="flex flex-wrap gap-2">
             <button type="button" className={btn+' bg-white/10'} onClick={()=>setViewReportId(c.id)}>View</button>
             {permissions.canPrint&&<button type="button" className={btn+' bg-cyan-700'} onClick={()=>printReport(c)}>Print</button>}
-            {permissions.canEmail&&<button type="button" className={btn+' bg-emerald-700'} onClick={()=>{void emailReport(c);}}>Email Frans</button>}
+            {remote&&permissions.canEmail&&<button type="button" className={btn+' bg-emerald-700'} onClick={()=>{void emailReport(c);}}>Email Frans</button>}
           </div>
         </div>
         {c.rows.map(row=>{const m=store.materials.find(x=>x.id===row.materialId);const quantity=latest(c,row.materialId);return <div key={row.materialId} className="flex flex-wrap items-center justify-between gap-2 border-b border-white/5 py-3 text-sm">
@@ -419,9 +419,9 @@ export function MaterialStockPreview({user,permissions,device}:{user:{name?:stri
         <p className="text-xs text-gray-400">Comparisons do not establish purchases or usage.</p>
         <div className="flex flex-wrap gap-2 justify-end">
           {permissions.canPrint&&<button type="button" className={btn+' bg-cyan-700'} onClick={()=>printReport(selectedReport)}>Print</button>}
-          {permissions.canEmail&&<button type="button" className={btn+' bg-emerald-700'} onClick={()=>{void emailReport(selectedReport);}}>Email Frans</button>}
+          {remote&&permissions.canEmail&&<button type="button" className={btn+' bg-emerald-700'} onClick={()=>{void emailReport(selectedReport);}}>Email Frans</button>}
         </div>
-        {permissions.canEmail&&<p className="text-xs text-amber-200">{remote?'Email sends through the verified backend only when enabled.':'Direct email is disabled in this isolated Preview; no email app is required.'}</p>}
+        {remote&&permissions.canEmail&&<p className="text-xs text-amber-200">{remote?'Email sends through the verified backend only when enabled.':'Direct email is disabled in this isolated Preview; no email app is required.'}</p>}
       </div>
     </div>}
     {confirm&&<div role="dialog" aria-modal="true" aria-label="Confirm stock count" className="fixed inset-0 z-[500] bg-black/85 flex items-center justify-center p-4">
