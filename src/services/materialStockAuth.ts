@@ -19,6 +19,7 @@ export function materialSessionMatches(appUserEmail?:string):boolean{
 }
 export async function materialLogin(email:string,password:string){
   if(!email.trim()||!password)throw new Error('Enter your Materials email and password.');
+  await materialAuth.setPersistence(firebase.auth.Auth.Persistence.SESSION);
   const credential=await materialAuth.signInWithEmailAndPassword(email.trim().toLowerCase(),password);
   if(!credential.user?.emailVerified){
     await materialAuth.signOut();
