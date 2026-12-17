@@ -73,14 +73,3 @@ export function reportHtml(count:ReportCount,materials:ReportMaterial[]):string{
     <p class="note">Differences between counts do not establish purchases or usage.</p>
   </body></html>`;
 }
-export function reportMailto(count:ReportCount,materials:ReportMaterial[]):string{
-  const subject='TimberSmith Material Stock - '+count.month;
-  const body=reportText(count,materials);
-  // Mailto URLs are not reliable for long stock lists. Caller must
-  // offer the report as a downloadable text file for large reports.
-  return 'mailto:frans@tsjoinery.co.za?subject='+encodeURIComponent(subject)+
-    (encodeURIComponent(body).length<1600?'&body='+encodeURIComponent(body):'');
-}
-export function reportFitsEmail(count:ReportCount,materials:ReportMaterial[]):boolean{
-  return encodeURIComponent(reportText(count,materials)).length<1600;
-}
