@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { reportRows, reportText, reportHtml, reportMailto, reportFitsEmail } from '../src/services/materialStockReporting';
+import { reportRows, reportText, reportHtml } from '../src/services/materialStockReporting';
 const materials=[{id:'wood',description:'Oak <script>alert(1)</script>',size:'2,750 x 1,830 x 16mm',unit:'sheets'}];
 const count={
   month:'2026-12',submittedBy:'Sidwell',submittedAt:'2026-12-17T06:00:00Z',
@@ -19,10 +19,6 @@ const html=reportHtml(count,materials);
 assert.ok(html.includes('&lt;script&gt;alert(1)&lt;/script&gt;'));
 assert.ok(!html.includes('<script>'));
 assert.ok(html.includes('Print')===false);
-assert.ok(reportMailto(count,materials).startsWith('mailto:frans@tsjoinery.co.za?subject='));
-assert.equal(reportFitsEmail(count,materials),true);
-const longCount={...count,rows:Array.from({length:75},(_,i)=>({...count.rows[0],materialId:'w'+i}))};
-const longMaterials=longCount.rows.map((r,i)=>({...materials[0],id:r.materialId,description:'Material with lengthy name '+i}));
-assert.equal(reportFitsEmail(longCount,longMaterials),false);
-assert.ok(!reportMailto(longCount,longMaterials).includes('&body='));
-console.log('PASS | corrected report quantities, HTML escaping, mailto safety, long-report fallback');
+assert.ok(!html.includes('mailto:'));
+assert.ok(!html.includes('window.location'));
+console.log('PASS | corrected report quantities, HTML escaping, print-only report, no email client');
