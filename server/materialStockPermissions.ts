@@ -11,13 +11,13 @@ type UserRecord = {
   permissions?:Record<string,unknown>;
 };
 type UserOverride = {
-  permissions?:Record<string,Record<string,unknown>>;
-  deviceAccess?:Record<string,boolean>;
-  deviceViewAccess?:Record<string,Record<string,boolean>>;
-  deviceOverrides?:Record<string,{
+  permissions?:Record<string,Partial<Record<string,unknown>>>;
+  deviceAccess?:Partial<Record<string,boolean>>;
+  deviceViewAccess?:Partial<Record<string,Record<string,boolean>>>;
+  deviceOverrides?:Partial<Record<string,{
     modules?:Record<string,boolean>;
-    actions?:Record<string,Record<string,boolean>>;
-  }>;
+    actions?:Record<string,Partial<Record<string,boolean>>>;
+  }>>;
 };
 const permit=(v:unknown)=>v===true||v==='allow';
 const deny=(v:unknown)=>v===false||v==='deny'||v==='inherit';
