@@ -11,6 +11,11 @@ on:
       - 'server/materialStockApi.ts'
       - 'server/materialStockCore.ts'
       - 'server/materialStockPermissions.ts'
+      - 'server/materialStockMail.ts'
+      - 'src/services/materialStockAuth.ts'
+      - 'src/services/materialStockApi.ts'
+      - 'scripts/provision-material-account.ts'
+      - 'scripts/test-material-stock-mail.ts'
       - 'scripts/test-material-stock-permissions.ts'
       - 'server.ts'
       - 'scripts/test-material-stock-core.ts'
@@ -33,5 +38,6 @@ jobs:
       - run: node --import tsx scripts/test-material-stock-core.ts
       - run: node --import tsx scripts/test-material-stock-permissions.ts
       - run: node --import tsx scripts/test-material-stock-reporting.ts
+      - run: node --import tsx scripts/test-material-stock-mail.ts
       - run: npm run lint
       - run: npm run build
