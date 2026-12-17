@@ -6,6 +6,7 @@
 import { Router, type Request, type Response } from 'express';
 import { getAuth } from 'firebase-admin/auth';
 import { getFirebaseAdminApp, getServerFirestore } from './firebaseAdmin';
+import { materialPermission } from './materialStockPermissions';
 import { validateMaterial, createMaterialCount, correctMaterialCount, type MaterialItem, type MaterialCountRecord } from './materialStockCore';
 
 const APP = 'timbersmith-terminal-v1';
@@ -13,13 +14,6 @@ const validId = (v:unknown):v is string => typeof v==='string' && /^[a-zA-Z0-9_-
 const validMonth = (v:unknown):v is string => typeof v==='string' && /^20\d\d-(0[1-9]|1[0-2])$/.test(v);
 const activeAccount = (data:any) => !!data && data.active !== false && data.isApproved !== false &&
   String(data.status || '').toLowerCase() !== 'inactive';
-const hasAction = (record:any, action:string, device:'desktop'|'tablet'|'phone') => {
-  const scoped = record?.deviceOverrides?.[device]?.actions?.['Material Stock']?.[action];
-  if(scoped===false || record?.deviceOverrides?.[device]?.modules?.['Material Stock']===false) return false;
-  if(scoped===true) return true;
-  const raw=record?.permissions?.['Material Stock']?.[action];
-  return raw===true || raw==='allow';
-};
 export const materialStockEnabled = () =>
   process.env.TSJ_MATERIAL_STOCK_ENABLED === 'true' &&
   process.env.TSJ_MATERIAL_IDENTITY_RULES_VERIFIED === 'I_VERIFIED_MATERIAL_IDENTITY_AND_RULES';
@@ -53,7 +47,7 @@ export function createMaterialStockRouter():Router {
     const permissions=db.collection('userPermissionOverrides');
     const [userDoc,permDoc]=await Promise.all([userRef.get(),permissions.doc(uid).get()]);
     const user=userDoc.data();
-    if(!userDoc.exists || !activeAccount(user) || (user?.id && user.id!==uid) ||
+    if(!userDoc.exists || !activeAccount(user) || user?.isApproved!==true || (user?.id && user.id!==uid) ||
       !decoded.email || String(user?.email||'').trim().toLowerCase()!==decoded.email.toLowerCase().trim())throw Error('FORBIDDEN');
     // No fallback to email-only aliases or browser-cached permissions.
     const rights=permDoc.data();
@@ -62,7 +56,7 @@ export function createMaterialStockRouter():Router {
     // The server accepts only a registered device context and effective permission.
     const device=req.header('X-TSJ-Device');
     if(device!=='desktop'&&device!=='tablet'&&device!=='phone')throw Error('FORBIDDEN');
-    if(!hasAction(rights,'View',device) || !hasAction(rights,action,device))throw Error('FORBIDDEN');
+    if(!materialPermission(user,rights,'View',device) || !materialPermission(user,rights,action,device))throw Error('FORBIDDEN');
     if(action==='Edit' && !['administrator','admin','super user','super admin'].includes(String(user?.role||'').trim().toLowerCase()))throw Error('FORBIDDEN');
     const scope=String(user?.branchId||rights?.branchId||'').trim();
     if(!validId(scope) || (user?.branchId && rights?.branchId && user.branchId!==rights.branchId))throw Error('FORBIDDEN');
