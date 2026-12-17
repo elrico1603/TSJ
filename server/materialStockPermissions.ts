@@ -9,6 +9,8 @@ type UserRecord = {
   active?:boolean; isApproved?:boolean;status?:string;
   userPermissions?:Record<string, Record<string, unknown>>;
   permissions?:Record<string,unknown>;
+  deviceAccess?:Partial<Record<string,boolean>>;
+  deviceViewAccess?:Partial<Record<string,Record<string,boolean>>>;
 };
 type UserOverride = {
   permissions?:Record<string,Partial<Record<string,unknown>>>;
@@ -31,7 +33,8 @@ export function materialPermission(
      String(user.status||'').toLowerCase()==='inactive')return false;
   if(!['desktop','tablet','phone'].includes(device))return false;
   // Device-access and device-view restrictions cannot grant a missing action.
-  if(rights?.deviceAccess?.[device]===false)return false;
+  if(user.deviceAccess?.[device]===false||rights?.deviceAccess?.[device]===false)return false;
+  if(user.deviceViewAccess?.[device]?.material_stock===false)return false;
   if(rights?.deviceViewAccess?.[device]?.material_stock===false)return false;
   if(rights?.deviceOverrides?.[device]?.modules?.material_stock===false ||
      rights?.deviceOverrides?.[device]?.modules?.[MODULE]===false)return false;
