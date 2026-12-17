@@ -4,6 +4,7 @@
  * Requires signed administrator-provisioned tsj_app_user_id claim.
  */
 import { Router, type Request, type Response } from 'express';
+import { createHash } from 'node:crypto';
 import { getAuth } from 'firebase-admin/auth';
 import { getFirebaseAdminApp, getServerFirestore } from './firebaseAdmin';
 import { materialPermission } from './materialStockPermissions';
@@ -23,9 +24,9 @@ function failure(res:Response,err:unknown){
   const status=code==='UNAUTHORIZED'?401:code==='FORBIDDEN'?403:code==='NOT_FOUND'?404:
     ['INVALID_REQUEST','MATERIAL_INVALID_COUNT','MATERIAL_INCOMPLETE_COUNT','MATERIAL_UNKNOWN_OR_MISSING_ITEM',
       'MATERIAL_INVALID_CORRECTION','MATERIAL_UNCHANGED_CORRECTION','MATERIAL_PRIOR_MONTH_INVALID'].includes(code)?400:
-    code==='ALREADY_SUBMITTED'?409:503;
+    ['ALREADY_SUBMITTED','MATERIAL_ALREADY_EXISTS'].includes(code)?409:503;
   return res.status(status).json({error:status===401?'Login required.':status===403?'Permission denied.':
-    status===404?'Not found.':status===409?'This month is already submitted.':
+    status===404?'Not found.':status===409?'Material already exists or this month is already submitted.':
     status===400?'Invalid material request.':'Material Stock backend unavailable.'});
 }
 
@@ -78,16 +79,28 @@ export function createMaterialStockRouter():Router {
     try{
       const a=await identity(req,'Create');
       const raw=validateMaterial(req.body);
-      const ref=a.root.collection('materials').doc();
+      // Stable IDs prevent concurrent duplicates, including across devices.
+      const normalized=[raw.description.trim().toLowerCase().replace(/\\s+/g,' '),
+        raw.size.trim().toLowerCase().replace(/\\s+/g,' '),raw.unit].join('|');
+      const key=createHash('sha256').update(normalized).digest('hex');
+      const ref=a.root.collection('materials').doc('MAT-'+key);
       const now=new Date().toISOString();
       const record:MaterialItem={id:ref.id,...raw,createdAt:now,createdBy:a.name};
-      const all=await a.root.collection('materials').limit(500).get();
-      if(all.size>=500)throw Error('INVALID_REQUEST');
-      if(all.docs.some(doc=>String(doc.data().description||'').trim().toLowerCase()===raw.description.toLowerCase() &&
-        String(doc.data().size||'').trim().toLowerCase()===raw.size.toLowerCase() &&
-        doc.data().unit===raw.unit))throw Error('INVALID_REQUEST');
-      await ref.create(record);
-      await a.root.collection('audit').add({event:'MATERIAL_CREATED',materialId:ref.id,actorUid:a.uid,actorName:a.name,at:now});
+      const existing=a.root.collection('materials');
+      await a.db.runTransaction(async tx=>{
+        const doc=await tx.get(ref);
+        if(doc.exists)throw Error('MATERIAL_ALREADY_EXISTS');
+        // Legacy random-ID records still need collision checking during migration.
+        const all=await tx.get(existing.limit(501));
+        if(all.size>=500)throw Error('INVALID_REQUEST');
+        if(all.docs.some(doc=>String(doc.data().description||'').trim().toLowerCase()===raw.description.toLowerCase() &&
+          String(doc.data().size||'').trim().toLowerCase()===raw.size.toLowerCase() &&
+          doc.data().unit===raw.unit))throw Error('MATERIAL_ALREADY_EXISTS');
+        tx.create(ref,record);
+        tx.create(a.root.collection('audit').doc(),{
+          event:'MATERIAL_CREATED',materialId:ref.id,actorUid:a.uid,actorName:a.name,at:now
+        });
+      });
       res.status(201).json({material:record});
     }catch(e){failure(res,e);}
   });
