@@ -1,5 +1,6 @@
 import React,{useEffect,useMemo,useState} from 'react';
 import { materialStockApi, materialApiConfigured, type Device } from '../services/materialStockApi';
+import { reportHtml, reportMailto, reportFitsEmail, reportText, type ReportCount } from '../services/materialStockReporting';
 
 type Material={id:string;description:string;size:string;unit:string;minimum:number;createdAt:string};
 type Row={materialId:string;quantity:number;previous:number|null};
@@ -32,7 +33,7 @@ const cell='bg-[#0b0c0e] border border-white/15 text-white rounded-xl px-3 py-2 
 const btn='rounded-xl px-4 py-2.5 font-bold text-xs uppercase tracking-wide disabled:opacity-30 transition-colors';
 const validQty=(str:string)=>str.trim()!==''&&Number.isFinite(Number(str))&&Number(str)>=0&&Math.round(Number(str)*2)===Number(str)*2;
 const previewHost=()=>typeof window!=='undefined'&&(['localhost','127.0.0.1'].includes(location.hostname)||location.hostname.includes('deploy-preview-')||location.hostname.includes('branch-'));
-export function MaterialStockPreview({user,permissions,device}:{user:{name?:string;email?:string;role?:string};permissions:{canAdd:boolean;canCount:boolean;canCorrect:boolean};device:Device}){
+export function MaterialStockPreview({user,permissions,device}:{user:{name?:string;email?:string;role?:string};permissions:{canAdd:boolean;canCount:boolean;canCorrect:boolean;canPrint:boolean;canEmail:boolean};device:Device}){
   const remote=materialApiConfigured();
   const [store,setStore]=useState<Store>(()=>remote?empty:read());
   const [busy,setBusy]=useState(false);
@@ -72,6 +73,7 @@ export function MaterialStockPreview({user,permissions,device}:{user:{name?:stri
   },[draft,month,remote]);
   const [confirm,setConfirm]=useState(false);
   const [history,setHistory]=useState(false);
+  const [viewReportId,setViewReportId]=useState<string|null>(null);
   const [editing,setEditing]=useState<{countId:string;materialId:string;value:string;reason:string}|null>(null);
   const [message,setMessage]=useState('');
   const [invalidIds,setInvalidIds]=useState<string[]>([]);
@@ -199,6 +201,43 @@ export function MaterialStockPreview({user,permissions,device}:{user:{name?:stri
     setEditing(null);
     setMessage('Authorized preview correction recorded with old/new values and audit history.');
   };
+  const reportFor=(count:Count):ReportCount=>({
+    month:count.month,submittedBy:count.submittedBy,submittedAt:count.submittedAt,
+    rows:count.rows,revisions:count.revisions.map(r=>({
+      materialId:r.materialId,after:r.after,by:r.by,at:r.at,before:r.before,reason:r.reason
+    }))
+  });
+  const downloadReport=(count:Count)=>{
+    const blob=new Blob([reportText(reportFor(count),store.materials)],{type:'text/plain;charset=utf-8'});
+    const url=URL.createObjectURL(blob);
+    const anchor=document.createElement('a');
+    anchor.href=url;anchor.download='TimberSmith-Material-Stock-'+count.month+'.txt';
+    document.body.appendChild(anchor);anchor.click();anchor.remove();
+    setTimeout(()=>URL.revokeObjectURL(url),1000);
+  };
+  const printReport=(count:Count)=>{
+    if(!permissions.canPrint){setMessage('Printing is not permitted for this user.');return;}
+    // Open synchronously to avoid popup blocking. HTML is escaped by reporting helper.
+    const popup=window.open('','_blank','width=900,height=750');
+    if(!popup){setMessage('Allow popups for this Preview to open the printable report.');return;}
+    popup.document.open();
+    popup.document.write(reportHtml(reportFor(count),store.materials));
+    popup.document.close();
+    popup.focus();
+    popup.print();
+  };
+  const emailReport=(count:Count)=>{
+    if(!permissions.canEmail){setMessage('Email reporting is not permitted for this user.');return;}
+    const report=reportFor(count);
+    if(!reportFitsEmail(report,store.materials)){
+      downloadReport(count);
+      setMessage('The report is too long for an email body. A TXT report has downloaded. Attach it manually to the email draft opened now. No email has been sent.');
+    }else{
+      setMessage('An email draft addressed to Frans has been opened. Check it and press Send in your email app. No email has been sent automatically.');
+    }
+    window.location.href=reportMailto(report,store.materials);
+  };
+  const selectedReport=store.counts.find(c=>c.id===viewReportId);
   if(!previewHost())return <p className="p-8 text-red-300">Material Stock preview is disabled outside isolated preview hosts.</p>;
   return <div className="max-w-6xl mx-auto font-sans text-white space-y-5 pb-16">
     <header className="bg-[#16191c] border border-cyan-500/20 rounded-3xl p-5 sm:p-7">
@@ -275,9 +314,18 @@ export function MaterialStockPreview({user,permissions,device}:{user:{name?:stri
     </>}
     {history&&<section className="bg-[#15171a] border border-white/10 rounded-2xl p-4 sm:p-6 space-y-4">
       <h2 className="font-black uppercase text-lg">Previous Stock Counts</h2>
+      <p className="text-xs text-gray-400">Open a submitted report to view it, print it or prepare an email for Frans. Preview email is not automatically sent.</p>
       {!ordered.length&&<p className="text-gray-400 text-sm">No previous submitted counts yet.</p>}
       {ordered.map(c=><article key={c.id} className="rounded-2xl border border-white/10 p-4">
-        <p className="font-black text-cyan-300">{c.month} · LOCKED</p><p className="text-xs text-gray-400">Submitted by {c.submittedBy} · {fmt(c.submittedAt)}</p>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div><p className="font-black text-cyan-300">{c.month} · LOCKED</p>
+          <p className="text-xs text-gray-400">Submitted by {c.submittedBy} · {fmt(c.submittedAt)}</p></div>
+          <div className="flex flex-wrap gap-2">
+            <button type="button" className={btn+' bg-white/10'} onClick={()=>setViewReportId(c.id)}>View</button>
+            {permissions.canPrint&&<button type="button" className={btn+' bg-cyan-700'} onClick={()=>printReport(c)}>Print</button>}
+            {permissions.canEmail&&<button type="button" className={btn+' bg-emerald-700'} onClick={()=>emailReport(c)}>Email Frans</button>}
+          </div>
+        </div>
         {c.rows.map(row=>{const m=store.materials.find(x=>x.id===row.materialId);const quantity=latest(c,row.materialId);return <div key={row.materialId} className="flex flex-wrap items-center justify-between gap-2 border-b border-white/5 py-3 text-sm">
           <span>{m?.description||'Unknown'} <span className="text-gray-400">{m?.size}</span></span>
           <div className="flex gap-3 items-center"><span className="text-gray-400">Previous: {row.previous??'—'}</span><strong>QTY {quantity}</strong>
@@ -286,6 +334,40 @@ export function MaterialStockPreview({user,permissions,device}:{user:{name?:stri
         {c.revisions.map((r,i)=><p key={i} className="text-xs text-amber-300 py-1">Edited by: {r.by} · {fmt(r.at)} · {r.before} → {r.after} · {r.reason}</p>)}
       </article>)}
     </section>}
+    {selectedReport&&<div role="dialog" aria-modal="true" aria-label="Material stock report"
+      className="fixed inset-0 z-[500] bg-black/85 flex items-center justify-center p-4">
+      <div className="bg-[#191b1f] border border-cyan-500/30 rounded-3xl p-5 max-w-3xl w-full max-h-[88vh] overflow-y-auto space-y-4">
+        <div className="flex items-center justify-between gap-3">
+          <div><h3 className="text-xl font-black uppercase">Material stock report · {selectedReport.month}</h3>
+            <p className="text-gray-400 text-xs">Submitted by {selectedReport.submittedBy} · {fmt(selectedReport.submittedAt)}</p>
+          </div>
+          <button type="button" className={btn+' bg-white/10'} onClick={()=>setViewReportId(null)}>Close</button>
+        </div>
+        <div className="overflow-x-auto">
+          <table className="w-full text-sm text-left">
+            <thead><tr className="border-b border-white/20 text-gray-400">
+              <th className="py-2">Material / Dimensions</th><th>Unit</th><th>Previous</th><th>New QTY</th></tr></thead>
+            <tbody>{selectedReport.rows.map(row=>{
+              const item=store.materials.find(m=>m.id===row.materialId);
+              const value=latest(selectedReport,row.materialId);
+              return <tr className="border-b border-white/10" key={row.materialId}>
+                <td className="py-2">{item?.description||'Unknown'} · {item?.size||'—'}</td>
+                <td>{item?.unit||'—'}</td><td>{row.previous??'—'}</td><td className="font-bold">{value??'—'}</td>
+              </tr>;
+            })}</tbody>
+          </table>
+        </div>
+        {selectedReport.revisions.map((r,i)=><p key={i} className="text-xs text-amber-300">
+          Edited by: {r.by} · {fmt(r.at)} · {r.before} → {r.after} · {r.reason}
+        </p>)}
+        <p className="text-xs text-gray-400">Comparisons do not establish purchases or usage.</p>
+        <div className="flex flex-wrap gap-2 justify-end">
+          {permissions.canPrint&&<button type="button" className={btn+' bg-cyan-700'} onClick={()=>printReport(selectedReport)}>Print</button>}
+          {permissions.canEmail&&<button type="button" className={btn+' bg-emerald-700'} onClick={()=>emailReport(selectedReport)}>Email Frans</button>}
+        </div>
+        {permissions.canEmail&&<p className="text-xs text-amber-200">Email opens a draft in your email app. It does not send automatically.</p>}
+      </div>
+    </div>}
     {confirm&&<div role="dialog" aria-modal="true" aria-label="Confirm stock count" className="fixed inset-0 z-[500] bg-black/85 flex items-center justify-center p-4">
       <div className="bg-[#191b1f] border border-cyan-500/30 rounded-3xl p-6 max-w-md w-full space-y-4">
         <h3 className="text-xl font-black">Are you sure you want to submit?</h3>
