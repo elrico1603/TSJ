@@ -7,7 +7,9 @@ import { Router, type Request, type Response } from 'express';
 import { createHash } from 'node:crypto';
 import { getAuth } from 'firebase-admin/auth';
 import { getFirebaseAdminApp, getServerFirestore } from './firebaseAdmin';
-import { materialPermission } from './materialStockPermissions';
+import { materialPermission, type MaterialAction } from './materialStockPermissions';
+import { userLookupService } from './userLookupService';
+import { serverPermissionService } from './serverPermissionService';
 import { validateMaterial, createMaterialCount, correctMaterialCount, type MaterialItem, type MaterialCountRecord } from './materialStockCore';
 
 const APP = 'timbersmith-terminal-v1';
@@ -37,33 +39,42 @@ export function createMaterialStockRouter():Router {
     if(!materialStockEnabled()) {res.status(503).json({error:'Material Stock backend is disabled.'});return;}
     next();
   });
-  async function identity(req:Request, action:'View'|'Create'|'Process'|'Edit'){
-    const token=/^Bearer (\S+)$/.exec(req.headers.authorization||'')?.[1];
-    if(!token || token.length>8192) throw Error('UNAUTHORIZED');
+  async function identity(req:Request, action:MaterialAction){
+    const token=/^Bearer (\\S+)$/.exec(req.headers.authorization||'')?.[1];
+    if(!token||token.length>8192)throw Error('UNAUTHORIZED');
     const decoded=await getAuth(getFirebaseAdminApp()).verifyIdToken(token,true).catch(()=>null);
-    if(!decoded || decoded.firebase.sign_in_provider==='anonymous' || !validId(decoded.tsj_app_user_id))throw Error('UNAUTHORIZED');
+    // A local TS Hub session and an anonymous Firebase credential are never
+    // authentication to Material Stock. Require individually verified email.
+    if(!decoded||decoded.firebase.sign_in_provider==='anonymous'||
+       decoded.email_verified!==true||!decoded.email||!validId(decoded.uid))throw Error('UNAUTHORIZED');
+    const verifiedEmail=decoded.email.toLowerCase().trim();
+    const a=await userLookupService.lookupUser(verifiedEmail);
+    if(!a.success)throw Error('FORBIDDEN');
+    const user=a.user;
+    if(!validId(user.id)||!activeAccount(user)||user.isApproved!==true)throw Error('FORBIDDEN');
     const db=getServerFirestore();
-    const uid=decoded.tsj_app_user_id as string;
-    const userRef=db.collection('artifacts').doc(APP).collection('private').doc('users').collection('active').doc(uid);
-    const permissions=db.collection('userPermissionOverrides');
-    const [userDoc,permDoc]=await Promise.all([userRef.get(),permissions.doc(uid).get()]);
-    const user=userDoc.data();
-    if(!userDoc.exists || !activeAccount(user) || user?.isApproved!==true || (user?.id && user.id!==uid) ||
-      !decoded.email || String(user?.email||'').trim().toLowerCase()!==decoded.email.toLowerCase().trim())throw Error('FORBIDDEN');
-    // No fallback to email-only aliases or browser-cached permissions.
-    const rights=permDoc.data();
-    if(!permDoc.exists || rights?.userId!==uid ||
-      String(rights?.userEmail||'').trim().toLowerCase()!==decoded.email.toLowerCase().trim())throw Error('FORBIDDEN');
-    // The server accepts only a registered device context and effective permission.
+    // An administrator must deliberately link the Firebase account to exactly
+    // one existing TS Hub identity. Email alone cannot claim an app user.
+    const binding=await db.collection('artifacts').doc(APP).collection('private')
+      .doc('materialStock').collection('authBindings').doc(decoded.uid).get();
+    const linked=binding.data();
+    if(!binding.exists||linked?.active!==true||linked?.appUserId!==user.id||
+       String(linked?.email||'').trim().toLowerCase()!==verifiedEmail)throw Error('FORBIDDEN');
+    const decision=await serverPermissionService.getUserPermissionOverride(user);
+    if(!decision.success)throw Error('FORBIDDEN');
+    const rights=decision.override??undefined;
     const device=req.header('X-TSJ-Device');
     if(device!=='desktop'&&device!=='tablet'&&device!=='phone')throw Error('FORBIDDEN');
-    if(!materialPermission(user,rights,'View',device) || !materialPermission(user,rights,action,device))throw Error('FORBIDDEN');
-    if(action==='Edit' && !['administrator','admin','super user','super admin'].includes(String(user?.role||'').trim().toLowerCase()))throw Error('FORBIDDEN');
-    const scope=String(user?.branchId||rights?.branchId||'').trim();
-    if(!validId(scope) || (user?.branchId && rights?.branchId && user.branchId!==rights.branchId))throw Error('FORBIDDEN');
+    if(!materialPermission(user,rights,'View',device)||
+       !materialPermission(user,rights,action,device))throw Error('FORBIDDEN');
+    if(action==='Edit'&&!['administrator','admin','super user','super admin']
+      .includes(String(user.role||'').trim().toLowerCase()))throw Error('FORBIDDEN');
+    const scope=String(user.branchId||rights?.branchId||'').trim();
+    if(!validId(scope)||(user.branchId&&rights?.branchId&&user.branchId!==rights.branchId))
+      throw Error('FORBIDDEN');
     const root=db.collection('artifacts').doc(APP).collection('private').doc('materialStock')
       .collection('branches').doc(scope);
-    return {db,root,uid,name:String(user?.name||'').trim()||decoded.email,scope};
+    return {db,root,uid:user.id,authUid:decoded.uid,name:user.name,scope};
   }
   router.get('/state',async(req,res)=>{
     try{
