@@ -232,7 +232,7 @@ export function MaterialStockPreview({user,permissions,device}:{user:{name?:stri
       save({...store,counts:store.counts.map(c=>c.id===editing.countId?{...c,revisions:[...c.revisions,revision]}:c)});
     }
     setEditing(null);
-    setMessage('Authorized preview correction recorded with old/new values and audit history.');
+    setMessage(remote?'Authorized correction saved with actor and audit history on the backend.':'PREVIEW ONLY: authorized correction recorded in this browser with audit history.');
   };
   const reportFor=(count:Count):ReportCount=>({
     month:count.month,submittedBy:count.submittedBy,submittedAt:count.submittedAt,
@@ -257,7 +257,8 @@ export function MaterialStockPreview({user,permissions,device}:{user:{name?:stri
     popup.document.write(reportHtml(reportFor(count),store.materials));
     popup.document.close();
     popup.focus();
-    popup.print();
+    // Let Chrome/Edge lay out the A4 table before displaying the print dialog.
+    popup.requestAnimationFrame(()=>popup.requestAnimationFrame(()=>popup.print()));
   };
   const emailReport=async(count:Count)=>{
     if(!permissions.canEmail){setMessage('Email reporting is not permitted for this user.');return;}
@@ -315,7 +316,7 @@ export function MaterialStockPreview({user,permissions,device}:{user:{name?:stri
         </div>
       </div>
       <p className="mt-4 text-xs rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-amber-200">
-        {remote?'SECURE BACKEND MODE — Only verified Firebase identities and user permissions may submit. Email delivery status is not yet connected.':'ISOLATED UI DEMO — Stored only in this browser. Nothing is sent to Firestore, Frans or production. Final server-enforced locks and automatic email must be verified before release.'}
+        {remote?'SECURE BACKEND MODE — Only verified Firebase identities and explicit permissions may submit. Email Frans is a separate, authenticated action and is sent only when the mail service is enabled.':'ISOLATED UI DEMO — Stored only in this browser. Nothing is sent to Firestore, Frans or production. Email Frans opens a draft; the user must press Send in their email app.'}
       </p>
     </header>
     {message&&<div role="status" className="rounded-xl bg-cyan-950/50 border border-cyan-600/40 p-3 text-sm">{message}</div>}
@@ -383,7 +384,7 @@ export function MaterialStockPreview({user,permissions,device}:{user:{name?:stri
     </>}
     {history&&<section className="bg-[#15171a] border border-white/10 rounded-2xl p-4 sm:p-6 space-y-4">
       <h2 className="font-black uppercase text-lg">Previous Stock Counts</h2>
-      <p className="text-xs text-gray-400">Open a submitted report to view it, print it or prepare an email for Frans. Preview email is not automatically sent.</p>
+      <p className="text-xs text-gray-400">Open a submitted report to view or print it. {remote?'Email Frans uses the separate backend delivery action.':'In Preview, Email Frans only opens an email draft; you must press Send.'}</p>
       {!ordered.length&&<p className="text-gray-400 text-sm">No previous submitted counts yet.</p>}
       {ordered.map(c=><article key={c.id} className="rounded-2xl border border-white/10 p-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
