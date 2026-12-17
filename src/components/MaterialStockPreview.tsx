@@ -58,6 +58,9 @@ export function MaterialStockPreview({user,permissions,device}:{user:{name?:stri
   const [history,setHistory]=useState(false);
   const [editing,setEditing]=useState<{countId:string;materialId:string;value:string;reason:string}|null>(null);
   const [message,setMessage]=useState('');
+  const [invalidIds,setInvalidIds]=useState<string[]>([]);
+  const [attemptedSubmit,setAttemptedSubmit]=useState(false);
+  const [showSubmitHelp,setShowSubmitHelp]=useState(false);
   // Preview UI checks are not server-side authorization. Historical correction
   // additionally requires an authorized admin/super user; the live backend must
   // independently verify the same identity and functional permission.
@@ -107,12 +110,26 @@ export function MaterialStockPreview({user,permissions,device}:{user:{name?:stri
     setDescription('');setSize('');setMinimum('0');setMessage('Material added to preview catalogue.');
   };
   const prepare=()=>{
+    setAttemptedSubmit(true);
+    setShowSubmitHelp(true);
+    if(busy){setMessage('The stock screen is still busy. Try again.');return;}
     if(!permissions.canCount){setMessage('You are not authorized to submit stock counts.');return;}
-    if(current||!store.materials.length)return;
-    if(store.materials.some(m=>!validQty(draft[m.id]??''))){
-      setMessage('Enter all quantities first. Zero is allowed; halves are allowed.');return;
+    if(current){setMessage('This month has already been submitted and is locked. Open Previous Records to see it.');return;}
+    if(!store.materials.length){setMessage('Add at least one material before submitting.');return;}
+    const missing=store.materials.filter(m=>!validQty(draft[m.id]??''));
+    setInvalidIds(missing.map(m=>m.id));
+    if(missing.length){
+      setMessage(`${missing.length} material ${missing.length===1?'quantity needs':'quantities need'} attention. Enter a QTY for every material before submitting. 0 is allowed; halves such as 0.5 are allowed.`);
+      requestAnimationFrame(()=>{
+        const first=document.getElementById('material-qty-'+missing[0].id) as HTMLInputElement|null;
+        first?.scrollIntoView({behavior:'smooth',block:'center'});
+        first?.focus({preventScroll:true});
+      });
+      return;
     }
-    setMessage('');setConfirm(true);
+    setMessage('');
+    setShowSubmitHelp(false);
+    setConfirm(true);
   };
   const submit=async()=>{
     if(!permissions.canCount){setConfirm(false);setMessage('You are not authorized to submit stock counts.');return;}
@@ -170,7 +187,7 @@ export function MaterialStockPreview({user,permissions,device}:{user:{name?:stri
           <p className="text-gray-400 text-sm mt-1">Description and size on the left. Counted quantity on the right.</p></div>
         <div className="flex flex-wrap gap-2">
           <button className={btn+' bg-white/10'} onClick={()=>setHistory(x=>!x)}>{history?'Current Stock':'Previous Records'}</button>
-          <label className="text-xs flex items-center gap-2">Month <input type="month" className={cell} value={month} onChange={e=>{setMonth(e.target.value);setDraft({});setMessage('');}}/></label>
+          <label className="text-xs flex items-center gap-2">Month <input type="month" className={cell} value={month} onChange={e=>{setMonth(e.target.value);setDraft({});setMessage('');setInvalidIds([]);setAttemptedSubmit(false);setShowSubmitHelp(false);}}/></label>
         </div>
       </div>
       <p className="mt-4 text-xs rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-amber-200">
@@ -190,7 +207,16 @@ export function MaterialStockPreview({user,permissions,device}:{user:{name?:stri
           <div className="min-w-0"><p className="text-sm font-semibold break-words">{m.description}</p><p className="text-xs text-gray-400">{m.size} · {m.unit}</p></div>
           <span className="text-center text-gray-400 text-sm">{m.previous??'—'}</span>
           {current||!permissions.canCount?<span className="text-right font-black text-cyan-300 text-lg">{m.current===null?'—':digits(m.current)}</span>:
-            <input aria-label={'New quantity for '+m.description+' '+m.size} inputMode="decimal" type="number" min="0" step="0.5" placeholder="QTY" value={draft[m.id]??''} onChange={e=>setDraft(x=>({...x,[m.id]:e.target.value}))} className={cell+' w-full text-right font-bold'}/>}
+            <input id={'material-qty-'+m.id} aria-label={'New quantity for '+m.description+' '+m.size}
+              aria-invalid={attemptedSubmit&&!validQty(draft[m.id]??'')}
+              inputMode="decimal" type="number" min="0" step="0.5" placeholder="QTY"
+              value={draft[m.id]??''} onChange={e=>{
+                const value=e.target.value;
+                setDraft(x=>({...x,[m.id]:value}));
+                setInvalidIds(ids=>ids.filter(itemId=>itemId!==m.id));
+                setShowSubmitHelp(false);
+              }}
+              className={cell+' w-full text-right font-bold '+(invalidIds.includes(m.id)?'border-red-500 ring-2 ring-red-500/30':'')}/>}
         </div>)}
         {!values.length&&<p className="text-center py-10 text-gray-400">The list is empty. Frans can add the first materials below.</p>}
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 mt-5">
@@ -207,8 +233,13 @@ export function MaterialStockPreview({user,permissions,device}:{user:{name?:stri
         <p className="mt-2 text-[11px] text-gray-400">Differences from previous stock takes do not prove purchases or usage. Those require separate movement records.</p>
         <div className="flex flex-wrap items-center justify-between gap-3 mt-5">
           <p className="text-xs text-gray-400">{current?'Locked. Only an authorized admin may amend a historical count.':'Submitted counts cannot be edited by stock counters.'}</p>
-          {!current&&permissions.canCount&&<button onClick={prepare} disabled={busy||!values.length} className={btn+' bg-cyan-600 hover:bg-cyan-500'}>Final Stock Count & Submit</button>}
+          {!current&&permissions.canCount&&<button type="button" onClick={prepare} disabled={busy||!values.length} className={btn+' bg-cyan-600 hover:bg-cyan-500'}>Final Stock Count & Submit</button>}
         </div>
+        {!current&&permissions.canCount&&(
+          <div className={'mt-3 rounded-xl border p-3 text-sm '+(showSubmitHelp?'border-amber-500 bg-amber-500/10 text-amber-100':'border-white/10 text-gray-400')} role={showSubmitHelp?'alert':undefined}>
+            {showSubmitHelp ? message : `${values.filter(m=>validQty(draft[m.id]??'')).length} of ${values.length} quantities entered. Every material needs a QTY (including 0) before submitting.`}
+          </div>
+        )}
       </section>
       {permissions.canAdd&&<section className="bg-[#15171a] border border-white/10 rounded-2xl p-4 sm:p-6">
         <h2 className="font-black uppercase mb-1">+ Add Material</h2>
@@ -240,7 +271,7 @@ export function MaterialStockPreview({user,permissions,device}:{user:{name?:stri
         <p className="text-amber-300 text-sm">If you submit, you will not be able to change the values later. Only administrators and super users may correct a past stock count, with a full audit trail.</p>
         <p className="text-xs text-gray-400">Preview only. Automatic email to Frans is not connected yet.</p>
         <div className="flex justify-end gap-3"><button className={btn+' bg-white/10'} onClick={()=>setConfirm(false)}>No</button>
-          <button disabled={busy} className={btn+' bg-cyan-600'} onClick={submit}>Yes, Submit</button></div>
+          <button type="button" disabled={busy} className={btn+' bg-cyan-600'} onClick={submit}>Yes</button></div>
       </div>
     </div>}
     {editing&&<div role="dialog" aria-modal="true" aria-label="Correction" className="fixed inset-0 z-[500] bg-black/85 flex items-center justify-center p-4">
