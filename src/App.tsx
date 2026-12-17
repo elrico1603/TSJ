@@ -2584,7 +2584,7 @@ TS Joinery Kanban System`
                         <button disabled={isLocked} onClick={() => setAppMode('material_preview')}
                           className={`w-full flex items-center space-x-3.5 p-3 lg:p-4 rounded-2xl transition-all ${isLocked ? 'opacity-40 cursor-not-allowed' : ''} ${appMode === 'material_preview' ? 'bg-cyan-600/10 border border-cyan-500/30 text-cyan-400' : 'hover:bg-white/5 text-gray-400 hover:text-white'}`}>
                           <Icon name="package" size={18} />
-                          <span className="font-black uppercase text-xs tracking-wider">Material (Preview)</span>
+                          <span className="font-black uppercase text-xs tracking-wider">{materialApiConfigured()?'Material Stock':'Material (Preview)'}</span>
                         </button>
                       )}
 
