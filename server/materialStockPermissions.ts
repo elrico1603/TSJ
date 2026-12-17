@@ -23,19 +23,20 @@ const permit=(v:unknown)=>v===true||v==='allow';
 const deny=(v:unknown)=>v===false||v==='deny'||v==='inherit';
 const MODULE='Material Stock';
 export function materialPermission(
-  user:UserRecord|undefined,override:UserOverride|undefined,
+  user:UserRecord|undefined,override:unknown,
   action:MaterialAction,device:MaterialDevice
 ):boolean{
+  const rights=override as UserOverride|undefined;
   if(!user || user.active===false || user.isApproved!==true ||
      String(user.status||'').toLowerCase()==='inactive')return false;
   if(!['desktop','tablet','phone'].includes(device))return false;
   // Device-access and device-view restrictions cannot grant a missing action.
-  if(override?.deviceAccess?.[device]===false)return false;
-  if(override?.deviceViewAccess?.[device]?.material_stock===false)return false;
-  if(override?.deviceOverrides?.[device]?.modules?.material_stock===false ||
-     override?.deviceOverrides?.[device]?.modules?.[MODULE]===false)return false;
-  const scoped=override?.deviceOverrides?.[device]?.actions?.[MODULE]?.[action];
-  const userGrant=override?.permissions?.[MODULE]?.[action];
+  if(rights?.deviceAccess?.[device]===false)return false;
+  if(rights?.deviceViewAccess?.[device]?.material_stock===false)return false;
+  if(rights?.deviceOverrides?.[device]?.modules?.material_stock===false ||
+     rights?.deviceOverrides?.[device]?.modules?.[MODULE]===false)return false;
+  const scoped=rights?.deviceOverrides?.[device]?.actions?.[MODULE]?.[action];
+  const userGrant=rights?.permissions?.[MODULE]?.[action];
   const direct=user.userPermissions?.[MODULE]?.[action];
   // Any explicit deny overrides every other source.
   if(deny(scoped)||deny(userGrant)||deny(direct))return false;
