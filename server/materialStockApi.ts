@@ -23,7 +23,7 @@ function failure(res:Response,err:unknown){
   const code=err instanceof Error?err.message:'';
   const status=code==='UNAUTHORIZED'?401:code==='FORBIDDEN'?403:code==='NOT_FOUND'?404:
     ['INVALID_REQUEST','MATERIAL_INVALID_COUNT','MATERIAL_INCOMPLETE_COUNT','MATERIAL_UNKNOWN_OR_MISSING_ITEM',
-      'MATERIAL_INVALID_CORRECTION','MATERIAL_UNCHANGED_CORRECTION','MATERIAL_PRIOR_MONTH_INVALID'].includes(code)?400:
+      'MATERIAL_INVALID_CORRECTION','MATERIAL_UNCHANGED_CORRECTION','MATERIAL_PRIOR_MONTH_INVALID','MATERIAL_INVALID_INPUT'].includes(code)?400:
     ['ALREADY_SUBMITTED','MATERIAL_ALREADY_EXISTS'].includes(code)?409:503;
   return res.status(status).json({error:status===401?'Login required.':status===403?'Permission denied.':
     status===404?'Not found.':status===409?'Material already exists or this month is already submitted.':
@@ -110,19 +110,25 @@ export function createMaterialStockRouter():Router {
       const month=req.params.month;
       if(!validMonth(month))throw Error('INVALID_REQUEST');
       const countRef=a.root.collection('counts').doc(month);
-      const all=await a.root.collection('materials').orderBy('createdAt').limit(501).get();
-      const catalogue=all.docs.map(d=>d.data() as MaterialItem);
-      if(catalogue.length>500)throw Error('INVALID_REQUEST');
-      const prevSnapshot=await a.root.collection('counts').where('month','<',month).orderBy('month','desc').limit(1).get();
-      const previous=prevSnapshot.empty?undefined:prevSnapshot.docs[0].data() as MaterialCountRecord;
       const now=new Date().toISOString();
-      const record=createMaterialCount({month,rows:req.body?.rows},catalogue,previous,a.name,now,month);
-      await a.db.runTransaction(async tx=>{
-        const existing=await tx.get(countRef);
+      // Catalogue and previous count are read within the same Firestore transaction
+      // as the immutable new snapshot. Concurrent changes retry the transaction.
+      const record=await a.db.runTransaction(async tx=>{
+        const [existing,all,prevSnapshot]=await Promise.all([
+          tx.get(countRef),
+          tx.get(a.root.collection('materials').orderBy('createdAt').limit(501)),
+          tx.get(a.root.collection('counts').where('month','<',month).orderBy('month','desc').limit(1))
+        ]);
         if(existing.exists)throw Error('ALREADY_SUBMITTED');
-        tx.create(countRef,{...record,submittedByUid:a.uid,branchId:a.scope});
-        const audit=a.root.collection('audit').doc();
-        tx.create(audit,{event:'COUNT_SUBMITTED',month,actorUid:a.uid,actorName:a.name,at:now});
+        const catalogue=all.docs.map(d=>d.data() as MaterialItem);
+        if(catalogue.length>500)throw Error('INVALID_REQUEST');
+        const previous=prevSnapshot.empty?undefined:prevSnapshot.docs[0].data() as MaterialCountRecord;
+        const submitted=createMaterialCount({month,rows:req.body?.rows},catalogue,previous,a.name,now,month);
+        tx.create(countRef,{...submitted,submittedByUid:a.uid,branchId:a.scope});
+        tx.create(a.root.collection('audit').doc(),{
+          event:'COUNT_SUBMITTED',month,actorUid:a.uid,actorName:a.name,at:now
+        });
+        return submitted;
       });
       res.status(201).json({count:record,emailStatus:'pending'});
     }catch(e){failure(res,e);}
