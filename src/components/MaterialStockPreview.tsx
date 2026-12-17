@@ -1,7 +1,7 @@
 import React,{useEffect,useMemo,useState} from 'react';
 import { materialStockApi, materialApiConfigured, type Device } from '../services/materialStockApi';
 import { materialAuth,materialLogin,materialSessionMatches } from '../services/materialStockAuth';
-import { reportHtml, reportMailto, reportFitsEmail, reportText, type ReportCount } from '../services/materialStockReporting';
+import { reportHtml, reportText, type ReportCount } from '../services/materialStockReporting';
 
 type Material={id:string;description:string;size:string;unit:string;minimum:number;createdAt:string};
 type Row={materialId:string;quantity:number;previous:number|null};
@@ -273,14 +273,8 @@ export function MaterialStockPreview({user,permissions,device}:{user:{name?:stri
       }finally{setBusy(false);}
       return;
     }
-    const report=reportFor(count);
-    if(!reportFitsEmail(report,store.materials)){
-      downloadReport(count);
-      setMessage('The report is too long for an email body. A TXT report has downloaded. Attach it manually to the email draft opened now. No email has been sent.');
-    }else{
-      setMessage('An email draft addressed to Frans has been opened. Check it and press Send in your email app. No email has been sent automatically.');
-    }
-    window.location.href=reportMailto(report,store.materials);
+    // No Outlook, mailto, desktop mail configuration or simulated delivery.
+    setMessage('Direct email is unavailable in this isolated Preview. No email was sent. Enable the secure Materials backend to send reports directly from the app.');
   };
   const selectedReport=store.counts.find(c=>c.id===viewReportId);
   if(!previewHost()&&!remote)return <p className="p-8 text-red-300">Material Stock is unavailable until the secured backend is configured.</p>;
@@ -316,7 +310,7 @@ export function MaterialStockPreview({user,permissions,device}:{user:{name?:stri
         </div>
       </div>
       <p className="mt-4 text-xs rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-amber-200">
-        {remote?'SECURE BACKEND MODE — Only verified Firebase identities and explicit permissions may submit. Email Frans is a separate, authenticated action and is sent only when the mail service is enabled.':'ISOLATED UI DEMO — Stored only in this browser. Nothing is sent to Firestore, Frans or production. Email Frans opens a draft; the user must press Send in their email app.'}
+        {remote?'SECURE BACKEND MODE — Only verified Firebase identities and explicit permissions may submit. Email Frans is a separate, authenticated action and is sent only when the mail service is enabled.':'ISOLATED UI DEMO — Stored only in this browser. Nothing is sent to Firestore, Frans or production. Email Frans uses the secure server. No Outlook or local email account is needed.'}
       </p>
     </header>
     {message&&<div role="status" className="rounded-xl bg-cyan-950/50 border border-cyan-600/40 p-3 text-sm">{message}</div>}
@@ -384,7 +378,7 @@ export function MaterialStockPreview({user,permissions,device}:{user:{name?:stri
     </>}
     {history&&<section className="bg-[#15171a] border border-white/10 rounded-2xl p-4 sm:p-6 space-y-4">
       <h2 className="font-black uppercase text-lg">Previous Stock Counts</h2>
-      <p className="text-xs text-gray-400">Open a submitted report to view or print it. {remote?'Email Frans uses the separate backend delivery action.':'In Preview, Email Frans only opens an email draft; you must press Send.'}</p>
+      <p className="text-xs text-gray-400">Open a submitted report to view or print it. {remote?'Email Frans uses the separate backend delivery action.':'In Preview the server is not connected, so Email Frans cannot send yet.'}</p>
       {!ordered.length&&<p className="text-gray-400 text-sm">No previous submitted counts yet.</p>}
       {ordered.map(c=><article key={c.id} className="rounded-2xl border border-white/10 p-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -435,7 +429,7 @@ export function MaterialStockPreview({user,permissions,device}:{user:{name?:stri
           {permissions.canPrint&&<button type="button" className={btn+' bg-cyan-700'} onClick={()=>printReport(selectedReport)}>Print</button>}
           {permissions.canEmail&&<button type="button" className={btn+' bg-emerald-700'} onClick={()=>{void emailReport(selectedReport);}}>Email Frans</button>}
         </div>
-        {permissions.canEmail&&<p className="text-xs text-amber-200">{remote?'Email sends through the verified backend only when enabled.':'Email opens a draft in your email app. It does not send automatically.'}</p>}
+        {permissions.canEmail&&<p className="text-xs text-amber-200">{remote?'Email sends through the verified backend only when enabled.':'Direct email is disabled in this isolated Preview; no email app is required.'}</p>}
       </div>
     </div>}
     {confirm&&<div role="dialog" aria-modal="true" aria-label="Confirm stock count" className="fixed inset-0 z-[500] bg-black/85 flex items-center justify-center p-4">
