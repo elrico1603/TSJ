@@ -10,6 +10,7 @@ import { getFirebaseAdminApp, getServerFirestore } from './firebaseAdmin';
 import { materialPermission, type MaterialAction } from './materialStockPermissions';
 import { userLookupService } from './userLookupService';
 import { serverPermissionService } from './serverPermissionService';
+import {materialMailConfigured,sendMaterialReport} from './materialStockMail';
 import { validateMaterial, createMaterialCount, correctMaterialCount, type MaterialItem, type MaterialCountRecord } from './materialStockCore';
 
 const APP = 'timbersmith-terminal-v1';
@@ -26,7 +27,7 @@ function failure(res:Response,err:unknown){
   const status=code==='UNAUTHORIZED'?401:code==='FORBIDDEN'?403:code==='NOT_FOUND'?404:
     ['INVALID_REQUEST','MATERIAL_INVALID_COUNT','MATERIAL_INCOMPLETE_COUNT','MATERIAL_UNKNOWN_OR_MISSING_ITEM',
       'MATERIAL_INVALID_CORRECTION','MATERIAL_UNCHANGED_CORRECTION','MATERIAL_PRIOR_MONTH_INVALID','MATERIAL_INVALID_INPUT'].includes(code)?400:
-    ['ALREADY_SUBMITTED','MATERIAL_ALREADY_EXISTS'].includes(code)?409:503;
+    ['ALREADY_SUBMITTED','MATERIAL_ALREADY_EXISTS','MAIL_ALREADY_ATTEMPTED'].includes(code)?409:503;
   return res.status(status).json({error:status===401?'Login required.':status===403?'Permission denied.':
     status===404?'Not found.':status===409?'Material already exists or this month is already submitted.':
     status===400?'Invalid material request.':'Material Stock backend unavailable.'});
@@ -143,6 +144,59 @@ export function createMaterialStockRouter():Router {
       });
       res.status(201).json({count:record,emailStatus:'pending'});
     }catch(e){failure(res,e);}
+  });
+  // Only explicitly authorized users can initiate a REAL email on a committed
+  // count. One delivery attempt per month; ambiguous Gmail responses are not
+  // silently retried because a retry could send a duplicate.
+  router.post('/counts/:month/email',async(req,res)=>{
+    try{
+      const a=await identity(req,'Export');
+      const month=req.params.month;
+      if(!validMonth(month))throw Error('INVALID_REQUEST');
+      if(!materialMailConfigured())throw Error('MATERIAL_MAIL_UNAVAILABLE');
+      const countRef=a.root.collection('counts').doc(month);
+      const receiptRef=a.root.collection('emailReceipts').doc(month);
+      const requestedAt=new Date().toISOString();
+      const snapshot=await a.db.runTransaction(async tx=>{
+        const [count,receipt]=await Promise.all([tx.get(countRef),tx.get(receiptRef)]);
+        if(!count.exists)throw Error('NOT_FOUND');
+        if(receipt.exists)throw Error('MAIL_ALREADY_ATTEMPTED');
+        tx.create(receiptRef,{status:'sending',month,requestedAt,
+          actorUid:a.uid,actorName:a.name,recipient:'frans@tsjoinery.co.za'});
+        return count.data() as MaterialCountRecord;
+      });
+      try{
+        const items=await a.root.collection('materials').limit(501).get();
+        const materials=items.docs.map(d=>d.data() as MaterialItem);
+        const email=await sendMaterialReport({
+          month:snapshot.month,submittedBy:snapshot.submittedBy,submittedAt:snapshot.submittedAt,
+          rows:snapshot.rows,revisions:snapshot.revisions.map(r=>({
+            materialId:r.materialId,by:r.editedBy,at:r.editedAt,
+            before:r.oldQuantity,after:r.newQuantity,reason:r.reason
+          }))
+        },materials,req);
+        const deliveredAt=new Date().toISOString();
+        await a.db.runTransaction(async tx=>{
+          const [receipt,count]=await Promise.all([tx.get(receiptRef),tx.get(countRef)]);
+          if(!receipt.exists||receipt.data()?.status!=='sending'||!count.exists)throw Error('MAIL_ALREADY_ATTEMPTED');
+          tx.update(receiptRef,{status:'sent',gmailMessageId:email.id,
+            deliveredAt,recipient:email.recipient,sender:email.sender});
+          tx.update(countRef,{emailStatus:'sent'});
+          tx.create(a.root.collection('audit').doc(),{
+            event:'COUNT_EMAIL_SENT',month,actorUid:a.uid,actorName:a.name,
+            at:deliveredAt,recipient:email.recipient,gmailMessageId:email.id
+          });
+        });
+        res.json({status:'sent',recipient:email.recipient,deliveredAt});
+      }catch(error){
+        // Transport might have accepted the message before a timeout or write
+        // failure. Preserve one-attempt receipt for manual reconciliation.
+        await receiptRef.update({status:'unconfirmed',lastCheckedAt:new Date().toISOString()})
+          .catch(()=>{});
+        await countRef.update({emailStatus:'failed'}).catch(()=>{});
+        throw error;
+      }
+    }catch(error){failure(res,error);}
   });
   router.post('/counts/:month/correct',async(req,res)=>{
     try{
