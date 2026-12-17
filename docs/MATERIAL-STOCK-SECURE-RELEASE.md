@@ -129,3 +129,11 @@ a dynamic wildcard. It is a host example, not a confirmed Netlify link.
 Run settings or Netlify production deployments have been changed by these
 GitHub-only source commits.** This document is an execution checklist, not
 evidence that those controls are verified.
+
+## Preview protection (17 December)
+The web client deliberately ignores `VITE_MATERIAL_STOCK_API_BASE_URL` on
+Netlify deploy-preview and branch-preview hosts unless the operator explicitly
+sets `VITE_MATERIAL_PREVIEW_BACKEND_ALLOWED=I_VERIFIED_ISOLATED_STAGING`.
+Localhost also ignores remote backend URLs by default. The Preview otherwise
+stays localStorage-only, even if Netlify inherits an API URL from production.
+Do not set that staging override against production Firestore.
